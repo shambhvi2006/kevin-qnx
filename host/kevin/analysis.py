@@ -37,5 +37,13 @@ class Analysis:
 
 def analyze(trace: Trace, cfg: dict[str, Any], offline: bool = True) -> Analysis:
     model = build_model(trace)
-    findings = explain_findings(run_all(model, cfg), offline=offline)
+    def lookup(idx: int) -> dict[str, Any] | None:
+        e = trace.event(idx)
+        if e is None:
+            return None
+        d = e.to_dict()
+        d["thread"] = trace.thread_label(e.thread)
+        return d
+
+    findings = explain_findings(run_all(model, cfg), offline=offline, lookup=lookup)
     return Analysis(trace, model, findings, thread_stats(model, cfg), cfg)

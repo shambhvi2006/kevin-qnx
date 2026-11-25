@@ -28,7 +28,7 @@ def _cfg(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _run(path: str, args: argparse.Namespace, cfg: dict[str, Any]) -> Analysis:
-    return analyze(load_trace(path), cfg, offline=True)
+    return analyze(load_trace(path), cfg, offline=args.offline)
 
 
 def _write(path: str, text: str) -> None:
@@ -103,7 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--config", "-c", help="kevin.yaml with thresholds and budgets")
         sp.add_argument("--json", help="also write a JSON report here")
         sp.add_argument("--offline", action="store_true",
-                        help="template explanations only (currently always on)")
+                        help="template explanations only; without it, Claude explains findings "
+                             "when ANTHROPIC_API_KEY is set (cached in .kevin-cache/)")
         sp.add_argument("--no-color", action="store_true")
 
     a = sub.add_parser("analyze", help="find bugs in one trace")
