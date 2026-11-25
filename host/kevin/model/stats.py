@@ -25,15 +25,16 @@ def thread_stats(model: Model, cfg: dict[str, Any]) -> dict[str, dict[str, Any]]
             "blocked_us": sum(iv.dur for iv in ivs if iv.state in WAIT_ON_OTHER) // 1000,
         }
         act = analyze_thread(tl, th, per.get("min_activations", 20), per.get("max_cv", 0.25))
-        if act and act.activations:
-            lats = [a.latency for a in act.activations if a.latency is not None]
-            resp = [a.response(tl.t_end) for a in act.activations]
+        sure = [a for a in act.activations if not a.uncertain] if act else []
+        if act and sure:
+            lats = [a.latency for a in sure if a.latency is not None]
+            resp = [a.response(tl.t_end) for a in sure]
             budget = thread_budget(cfg, label) or {}
             period = int(budget["period_ms"] * 1e6) if "period_ms" in budget else (
                 act.period_ns if act.periodic else None)
             deadline = int(budget["deadline_ms"] * 1e6) if "deadline_ms" in budget else period
             st.update(
-                activations=len(act.activations),
+                activations=len(sure),
                 wait_state=act.wait_state,
                 period_us=period // 1000 if period else None,
                 worst_latency_us=max(lats) // 1000 if lats else 0,

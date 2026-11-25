@@ -97,8 +97,13 @@ def _missed(f: Finding) -> str:
         f"{f.threads[0]} runs every {m['period_us']} us (period {src}) and must finish within "
         f"{m['deadline_us']} us. {m['misses']} of {m['activations']} activations "
         f"({m['miss_rate_pct']}%) were late; the worst took {m['worst_response_ms']} ms.{late} "
-        f"{detail} Evidence: {_cite(f)}." + _cause(f)
+        f"{detail} Evidence: {_cite(f)}." + _lost(f) + _cause(f)
     )
+
+
+def _lost(f: Finding) -> str:
+    n = f.metrics.get("unverifiable_activations")
+    return (f" {n} activations were left out because the trace lost events inside them." if n else "")
 
 
 def _cause(f: Finding) -> str:
@@ -113,7 +118,7 @@ def _jitter(f: Finding) -> str:
         f"{f.threads[0]} woke up on time but waited {m['worst_wake_latency_ms']} ms before it got "
         f"the CPU (budget {m['max_latency_us']} us; p99 {m['p99_latency_us']} us). "
         f"{m['late_wakeups']} wake-ups were late." + (f" It was kept off the CPU by {who}." if who else "")
-        + f" Evidence: {_cite(f)}." + _cause(f)
+        + f" Evidence: {_cite(f)}." + _lost(f) + _cause(f)
     )
 
 

@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from statistics import median
 
-from .timeline import RUNNABLE, WAKE_STATES, Timeline
+from .timeline import RUNNABLE, UNKNOWN, WAKE_STATES, Timeline
 
 
 @dataclass(slots=True)
@@ -21,6 +21,7 @@ class Activation:
     idx_run: int | None = None
     t_done: int | None = None
     idx_done: int | None = None
+    uncertain: bool = False  # the trace lost events inside this activation: no timing claims
 
     @property
     def latency(self) -> int | None:
@@ -58,6 +59,8 @@ def analyze_thread(
         a = Activation(t_wake=ivs[i].t1, idx_wake=ivs[i + 1].idx)
         j = i + 1
         while j < n and ivs[j].state != ws:
+            if ivs[j].state == UNKNOWN:
+                a.uncertain = True
             if a.t_run is None and ivs[j].state == "RUNNING":
                 a.t_run, a.idx_run = ivs[j].t0, ivs[j].idx
             j += 1

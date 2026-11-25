@@ -12,7 +12,7 @@ from ..explain import fix_snippet
 from .ipcmap import ipc_svg
 
 STATES = ["RUNNING", "READY", "MUTEX", "SEM", "CONDVAR", "SEND", "REPLY", "RECEIVE",
-          "NANOSLEEP", "INTR", "JOIN", "OTHER"]
+          "NANOSLEEP", "INTR", "JOIN", "UNKNOWN", "OTHER"]
 _SIDX = {s: i for i, s in enumerate(STATES)}
 MAX_INTERVALS = 600_000
 

@@ -10,6 +10,9 @@ from typing import Any
 from ..ingest.events import STATE_CAUSE, Trace
 
 RUNNABLE = frozenset({"RUNNING", "READY"})
+# A gap the trace cannot explain (events were lost): never counted as running, ready or blocked.
+UNKNOWN = "UNKNOWN"
+_NOT_A_BLOCK = frozenset({"RUNNING", "READY", "DEAD", "STOPPED", UNKNOWN})
 # States where the thread waits on another thread (edges in the wait-for graph).
 WAIT_ON_OTHER = frozenset({"MUTEX", "SEM", "CONDVAR", "SEND", "REPLY", "JOIN"})
 # States a thread can be woken from to start a new unit of work.
@@ -77,8 +80,23 @@ class Timeline:
 
 
 def build_timeline(trace: Trace) -> Timeline:
+    """Per-thread intervals. Impossible sequences mean the trace lost events (tracelogger buffer
+    overruns); the unexplained stretch becomes an UNKNOWN interval instead of a guess:
+
+    * a thread starts RUNNING on a CPU another thread is still RUNNING on: the earlier one must have
+      left, so its RUNNING ends there and it is UNKNOWN until its next event;
+    * a READY thread blocks without having run: that READY stretch is UNKNOWN;
+    * the same state with the same priority logged twice in a row: the first one is UNKNOWN (the
+      transitions in between were lost);
+    * a thread is preempted (RUNNING -> READY) but nothing else runs on that CPU while it waits: an
+      idle CPU would have run it, so it really blocked at some unseen point and its RUNNING stretch
+      is UNKNOWN.
+
+    TODO(verify): on QNX 8.0 SMP, the cpu of a THRUNNING event is the CPU the thread runs on.
+    """
     out: dict[str, list[Interval]] = {}
     open_: dict[str, Interval] = {}
+    on_cpu: dict[int, str] = {}
     last_prio: dict[str, int] = {}
     last_kcall: dict[str, Any] = {}
 
@@ -99,9 +117,23 @@ def build_timeline(trace: Trace) -> Timeline:
             continue
         if state == "DESTROY":
             state = "DEAD"
+        if state == "RUNNING":
+            other = on_cpu.get(e.cpu)
+            ocur = open_.get(other) if other is not None and other != th else None
+            if ocur is not None and ocur.state == "RUNNING" and ocur.cpu == e.cpu and ocur.t0 < e.t_ns:
+                ocur.t1 = e.t_ns
+                out.setdefault(other, []).append(ocur)
+                open_[other] = Interval(other, UNKNOWN, e.t_ns, e.t_ns, ocur.prio, ocur.prio, e.cpu,
+                                        e.idx, {"lost_events": True})
+            on_cpu[e.cpu] = th
         cur = open_.pop(th, None)
         if cur is not None:
             cur.t1 = e.t_ns
+            if cur.state == "READY" and state not in _NOT_A_BLOCK and cur.t1 > cur.t0:
+                cur.state = UNKNOWN  # it must have run in between: the RUNNING event was lost
+                cur.args = {**cur.args, "lost_events": True}
+            if cur.state == "RUNNING" and on_cpu.get(cur.cpu) == th:
+                del on_cpu[cur.cpu]
             out.setdefault(th, []).append(cur)
         if state == "DEAD":
             continue
@@ -121,6 +153,41 @@ def build_timeline(trace: Trace) -> Timeline:
     for th, cur in open_.items():
         cur.t1 = max(t_end, cur.t0)
         out.setdefault(th, []).append(cur)
-    for ivs in out.values():
+    for th, ivs in out.items():
         ivs.sort(key=lambda iv: (iv.t0, iv.idx))
+        out[th] = [iv for iv in ivs if not (iv.state == UNKNOWN and iv.t1 <= iv.t0)]
+    _mark_lost(out)
     return Timeline(out, trace.t_start, t_end)
+
+
+def _mark_lost(out: dict[str, list[Interval]]) -> None:
+    for ivs in out.values():  # same state twice in a row, same priority
+        for a, b in zip(ivs, ivs[1:], strict=False):
+            # (a priority change re-logs the same state with a new priority: that one is legal)
+            if a.state == b.state and a.state != UNKNOWN and a.prio == b.prio and a.t1 > a.t0:
+                a.state = UNKNOWN
+    # Per-CPU RUNNING intervals, to ask "did anything else run on this CPU then?"
+    runs: dict[int, list[tuple[int, int, str]]] = {}
+    for th, ivs in out.items():
+        for iv in ivs:
+            if iv.state == "RUNNING" and iv.t1 > iv.t0:
+                runs.setdefault(iv.cpu, []).append((iv.t0, iv.t1, th))
+    starts = {c: sorted(v) for c, v in runs.items()}
+    keys = {c: [r[0] for r in v] for c, v in starts.items()}
+    for th, ivs in out.items():
+        for r, q in zip(ivs, ivs[1:], strict=False):
+            if r.state != "RUNNING" or q.state != "READY":
+                continue
+            # (a zero-length READY between two RUNNINGs is a wake that cannot happen while running;
+            # the one legal case, sched_yield() with nobody to yield to, only loses timing data)
+            lst, ks = starts.get(r.cpu, []), keys.get(r.cpu, [])
+            i = max(0, bisect_right(ks, q.t0) - 1)
+            busy = False
+            while i < len(lst) and lst[i][0] <= q.t1:
+                t0, t1, other = lst[i]
+                if other != th and t1 > q.t0 and (t0 < q.t1 or q.t1 == q.t0):
+                    busy = True
+                    break
+                i += 1
+            if not busy:
+                r.state = UNKNOWN

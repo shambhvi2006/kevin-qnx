@@ -4,14 +4,17 @@ from fixtures import builder, findings_of
 
 
 def periodic(n: int = 40, late_every: int = 0, late_ready_us: int = 0, late_run_us: int = 0):
-    """T wakes every 1000 us; some cycles wait READY or run long."""
+    """T wakes every 1000 us; some cycles wait READY or run long (an overrun swallows the next tick)."""
     b = builder()
     b.thread("T", 30)
     b.thread("hog", 50)
     b.block("hog", "NANOSLEEP", 0)
     b.block("T", "NANOSLEEP", 0)
+    busy_until = 0
     for i in range(1, n + 1):
         t = i * 1000
+        if t < busy_until:
+            continue
         late = late_every and i % late_every == 0
         b.ready("T", t)
         start = t
@@ -23,6 +26,7 @@ def periodic(n: int = 40, late_every: int = 0, late_ready_us: int = 0, late_run_
         b.run("T", start)
         work = 100 + (late_run_us if late else 0)
         b.block("T", "NANOSLEEP", start + work)
+        busy_until = start + work
     return b.build(end_us=(n + 1) * 1000)
 
 

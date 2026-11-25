@@ -55,18 +55,17 @@ def _ev(i, t_us, cpu, tid, state):
 def test_per_cpu_utilisation_idle_and_migrations():
     evs = [
         _ev(0, 0, 0, 1, "RUNNING"), _ev(1, 0, 1, 2, "RUNNING"),
-        _ev(2, 500, 0, 1, "READY"),                      # cpu0 idle 500..800
-        _ev(3, 800, 1, 1, "RUNNING"), _ev(4, 800, 1, 2, "READY"),
-        _ev(5, 900, 0, 2, "RUNNING"),                     # both threads migrated
-        _ev(6, 1000, 0, 2, "NANOSLEEP"), _ev(7, 1000, 1, 1, "NANOSLEEP"),
+        _ev(2, 500, 0, 1, "READY"), _ev(3, 500, 0, 3, "RUNNING"),   # c preempts a on cpu0
+        _ev(4, 800, 1, 2, "NANOSLEEP"), _ev(5, 800, 1, 1, "RUNNING"),  # a migrates to cpu1
+        _ev(6, 900, 0, 3, "NANOSLEEP"),                               # cpu0 idle 900..1000
+        _ev(7, 1000, 1, 1, "NANOSLEEP"),
     ]
-    tr = make_trace(evs, {"ncpu": 2, "names": {"1": "app", "1/1": "a", "1/2": "b"}})
+    tr = make_trace(evs, {"ncpu": 2, "names": {"1": "app", "1/1": "a", "1/2": "b", "1/3": "c"}})
     st = cpu_stats(build_model(tr))
     c0, c1 = st["cpus"]
-    assert c0["util_pct"] == 60.0 and c1["util_pct"] == 100.0
-    assert c0["longest_idle_ms"] == 0.4  # 500..900 us
-    assert st["migrations_total"] == 2
-    assert {m["thread"] for m in st["migrations"]} == {"app/a", "app/b"}
+    assert c0["util_pct"] == 90.0 and c1["util_pct"] == 100.0
+    assert c0["longest_idle_ms"] == 0.1
+    assert st["migrations_total"] == 1 and st["migrations"][0]["thread"] == "app/a"
 
 
 def test_html_report_has_cpu_and_interrupt_sections():

@@ -35,6 +35,7 @@ class Analysis:
             "duration_ms": round((tr.t_end - tr.t_start) / 1e6, 3),
             "ncpu": tr.ncpu,
             "synthetic": bool(tr.meta.get("synthetic")),
+            "lost_event_gaps": sum(1 for iv in self.model.timeline.all_intervals() if iv.state == "UNKNOWN"),
             "scenario": tr.meta.get("scenario"),
         }
 

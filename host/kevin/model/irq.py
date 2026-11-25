@@ -92,7 +92,13 @@ def build_irq(trace: Trace, tl: Timeline, match_us: int = 200) -> list[IrqSample
                 used.add((th, i))
                 ivs = tl.intervals[th]
                 s.ist, s.t_ready, s.idx_ready = th, ivs[i + 1].t0, ivs[i + 1].idx
-                run = next((iv for iv in ivs[i + 1:] if iv.state == "RUNNING"), None)
+                run = None
+                for iv in ivs[i + 1:]:
+                    if iv.state == "UNKNOWN":
+                        break  # events were lost before it ran: no latency claim
+                    if iv.state == "RUNNING":
+                        run = iv
+                        break
                 if run is not None:
                     s.t_run, s.idx_run = run.t0, run.idx
                 break

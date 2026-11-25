@@ -72,6 +72,9 @@ def render_analysis(a: Analysis, style: Style | None = None, show_info: bool = T
     if sm["synthetic"]:
         out.append(s("note: synthetic trace from kevin's scheduler simulator, not a QNX capture",
                      "33"))
+    if sm.get("lost_event_gaps"):
+        out.append(s(f"note: {sm['lost_event_gaps']} gap(s) where the trace lost events (impossible state "
+                     "sequences); KEVIN makes no timing claims across them", "33"))
     findings = [f for f in a.findings if show_info or f.severity != "info"]
     bugs = [f for f in findings if f.severity != "info"]
     out.append("")

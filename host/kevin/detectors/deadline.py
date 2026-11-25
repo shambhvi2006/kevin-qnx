@@ -72,7 +72,10 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
                    else period // 2)
         conf = "observed" if configured else "inferred"
         src = "configured" if configured else "inferred"
-        acts = act.activations
+        acts = [a for a in act.activations if not a.uncertain]  # lost events: no timing claims
+        skipped = len(act.activations) - len(acts)
+        if not acts:
+            continue
         lats = [a.latency for a in acts if a.latency is not None]
         common = {
             "period_us": us(period),
@@ -80,6 +83,7 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
             "activations": len(acts),
             "p99_latency_us": us(percentile(lats, 99)),
             "worst_latency_us": us(max(lats, default=0)),
+            **({"unverifiable_activations": skipped} if skipped else {}),
         }
 
         misses = [a for a in acts if a.response(tl.t_end) > deadline]
