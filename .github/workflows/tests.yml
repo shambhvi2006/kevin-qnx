@@ -1,0 +1,36 @@
+# KEVIN's own CI: tests, lint, eval and the demo run on every push and PR. No QNX or API key needed.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: pip install -e "./host[dev]"
+      - name: Lint
+        run: ruff check host tests eval
+      - name: Tests
+        run: cd host && pytest -q
+      - name: Eval (precision / recall, robustness)
+        run: |
+          python eval/run_eval.py --config kevin.example.yaml >> "$GITHUB_STEP_SUMMARY"
+          python eval/robustness.py --config kevin.example.yaml >> "$GITHUB_STEP_SUMMARY"
+      - name: Real-time gate on the fixed build
+        run: kevin check traces/armctl-fixed -c kevin.example.yaml --fail-on high --summary "$GITHUB_STEP_SUMMARY"
+      - name: Demo reports
+        run: kevin demo --out demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kevin-demo-${{ matrix.python-version }}
+          path: demo
