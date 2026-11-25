@@ -24,7 +24,9 @@
    linked to an overlapping root-cause finding (`likely_cause`) and ranked below it.
 5. **Explain.** Templates fill in plain English from the finding's metrics and cite `[#idx]`.
    `explain/validate.py` rejects any text that cites an event or names a thread not in the finding.
-   The LLM provider (Tier 1) goes through the same validator and falls back to the template.
+   With `ANTHROPIC_API_KEY` (and no `--offline`), `explain/llm.py` asks Claude to explain each finding
+   from its evidence events only; the text must pass the same validator (plus: cites at least one
+   event, no code), or the template is used. Answers are cached in `.kevin-cache/` by finding digest.
 6. **Report.** Terminal, JSON, a self-contained HTML timeline (canvas swimlanes, evidence markers,
    inline-SVG IPC map), `kevin diff` (resolved / new / unchanged plus per-thread timing) and
    `kevin check` (exit codes for CI).
@@ -41,12 +43,35 @@
 | `jitter` | wake → first-run latency > `max_latency_ms` (default: half the period) |
 | `starvation` | READY ≥ `max_ready_ms` without running |
 | `slow_ipc` | MsgReceive → MsgReply > server budget |
+| `irq_latency` | interrupt entry → its handler (IST) thread RUNNING > `irq_latency_us` (IST matched by timing: *inferred*) |
+
+## Tier 2 / 3 tools
+
+* **`kevin live`** (`kevin/live/`): reads JSONL from `ssh <target> live.sh`, stdin or a replayed file,
+  keeps the last `--window-ms` of trace time and re-runs the same detectors every `--every-ms`. A
+  finding is announced once per (kind, threads). `--web` serves a stdlib-only page on 127.0.0.1.
+  Caveat: state that began before the window is invisible to it.
+* **`kevin ask`** (`kevin/agent/`): a manual tool-use loop on the Messages API with read-only tools
+  (`threads`, `findings`, `states`, `ipc`, `events`). Every idx a tool returns is recorded; the final
+  answer may cite only those, and must name real threads. One correction round, then the offline answer
+  (matching findings + templates).
+* **Interrupts and CPUs** (`model/irq.py`, `model/cpu.py`): per-IRQ ISR time, entry → IST-running
+  latency histogram; per-CPU utilisation, longest idle gap, migrations. Shown in the terminal and JSON.
+* **`kevin whatif`** (`kevin/sim/`): turns each thread's recorded behaviour into a program (CPU bursts
+  between kernel calls, sleeps to their recorded wake times, semaphores, message passing, pulses,
+  interrupt waits; timer pulses and interrupts injected at recorded times), replays it on the simulator
+  below with new priorities, and diffs the findings. It first replays with no changes and reports
+  whether that reproduces the recorded findings. Uncontended mutex locks are invisible, so lock spans
+  are reconstructed from waiters' lock calls; always labelled "simulation, approximate".
+* **`eval/llm_baseline.py`**: the LLM alone on a raw excerpt (best case: centred on the bug) vs KEVIN,
+  scored on the same labels plus hallucinated citations. Cached in `eval/results/llm_baseline/`.
 
 ## Synthetic traces
 
 `host/kevin/synth/sim.py` is a single-CPU strict-priority scheduler that runs generator-based
 thread programs and emits the same JSONL KEVIN reads from QNX. It models semaphores (no
 inheritance), mutexes with optional PTHREAD_PRIO_INHERIT (no kernel event for uncontended locks,
-like QNX), synchronous message passing with server priority inheritance, pulses and timers. It
+like QNX), synchronous message passing with server priority inheritance, pulses, timers and
+interrupts with IST threads. It
 unblocks host development before the QNX target is up, and it is the base for the Tier 3 what-if
 simulator.

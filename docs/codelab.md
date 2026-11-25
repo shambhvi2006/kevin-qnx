@@ -60,6 +60,29 @@ The ▼ markers are the evidence events cited in the explanation.
 Why: `logger` (prio 10) holds a **semaphore** that `control_loop` (prio 40) needs. Semaphores have
 no owner, so QNX can't boost `logger`, and `telemetry` (prio 20) runs instead.
 
+## 5b. Optional: try a fix before you rebuild
+
+`kevin whatif` replays the recorded CPU demand under new priorities on a simple 1-CPU scheduler model
+and predicts which findings would go away. It is a simulation and says so; step 7 is the proof.
+
+```bash
+kevin whatif traces/armctl-inversion --set telemetry.prio=8 -c kevin.example.yaml
+```
+
+Expected (abridged):
+
+```
+KEVIN what-if: SIMULATION, APPROXIMATE (replays recorded CPU demand on a 1-CPU strict-priority model)
+changes: armctl/telemetry.prio=8
+replay fidelity: unchanged replay reproduces the recorded findings (...)
+Resolved (4)
+  ✓ [high] Priority inversion: armctl/control_loop blocked 6.651 ms on SEM held by armctl/logger, ...
+PREDICTED TO FIX (simulation; re-capture on the target to verify)
+```
+
+Lowering `telemetry` would hide this inversion, but any other thread between 10 and 40 could cause it
+again. The real fix removes the cause.
+
 ## 6. Apply the fix
 
 KEVIN's fix snippet: use a `PTHREAD_PRIO_INHERIT` mutex and keep the critical section short. In
@@ -93,5 +116,20 @@ kevin check traces/armctl-inversion -c kevin.example.yaml --fail-on high; echo $
 ```
 
 Copy `examples/ci/kevin-check.yml` into `.github/workflows/`.
+
+## 9. Extras
+
+Ask a question (answers cite event numbers; without `ANTHROPIC_API_KEY` you get the matching findings):
+
+```bash
+kevin ask traces/armctl-inversion "why was control_loop late at 350 ms?" -c kevin.example.yaml
+```
+
+Watch findings appear as the trace streams (`--target root@<ip>` for a live QNX target; `--replay` for
+a recorded file), with a live page at http://127.0.0.1:8765/:
+
+```bash
+kevin live --replay traces/armctl-inversion/trace.jsonl --speed 0.25 --web -c kevin.example.yaml
+```
 
 (The numbers above come from the bundled synthetic traces. Real captures will differ slightly.)
