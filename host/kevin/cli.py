@@ -94,6 +94,65 @@ def cmd_synth(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_live(args: argparse.Namespace) -> int:
+    import contextlib
+    import subprocess
+
+    from .live import LiveSession, replay_lines, run
+    from .report.terminal import render_finding
+
+    cfg = _cfg(args)
+    session = LiveSession(cfg, window_ms=args.window_ms)
+    style = Style(None if not args.no_color else False)
+    box = None
+    if args.web:
+        from .live.server import StateBox, serve
+        box = StateBox()
+        serve(box, args.port)
+        print(f"kevin live: open http://127.0.0.1:{args.port}/", file=sys.stderr)
+    count = [0]
+
+    def on_new(lf: Any) -> None:
+        if lf.finding.severity == "info" and args.hide_info:
+            return
+        count[0] += 1
+        print(f"\n+{lf.first_seen_ns / 1e6:.1f} ms (trace time)")
+        print(render_finding(count[0], lf.finding, style, show_fix=False), flush=True)
+
+    def on_tick(s: LiveSession) -> None:
+        if box is not None:
+            box.set(s.snapshot())
+
+    with contextlib.ExitStack() as stack:
+        if args.target:
+            cmd = ["ssh", args.target, args.remote_cmd]
+            print(f"kevin live: streaming from {' '.join(cmd)}", file=sys.stderr)
+            proc = stack.enter_context(subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True))
+            assert proc.stdout is not None
+            lines: Any = proc.stdout
+        elif args.replay:
+            f = stack.enter_context(open(args.replay, encoding="utf-8"))
+            lines = replay_lines(f, args.speed)
+        else:
+            lines = sys.stdin
+        try:
+            run(session, lines, every_s=args.every_ms / 1000.0, on_new=on_new, on_tick=on_tick)
+        except KeyboardInterrupt:
+            pass
+    bugs = [lf for lf in session.findings.values() if lf.finding.severity != "info"]
+    print(f"\nkevin live: {session.received} events, {len(bugs)} finding(s)", file=sys.stderr)
+    if args.json:
+        _write(args.json, dumps({"received": session.received,
+                                 "findings": [lf.to_dict() for lf in session.findings.values()]}))
+    if args.web and args.linger:
+        print("kevin live: stream ended; page stays up (Ctrl-C to quit)", file=sys.stderr)
+        with contextlib.suppress(KeyboardInterrupt):
+            import time
+            while True:
+                time.sleep(1)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kevin", description="KEVIN: finds real-time bugs in QNX kernel traces.")
     p.add_argument("--version", action="version", version=f"kevin {__version__}")
@@ -127,6 +186,21 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--fail-on", default="high", choices=["info", "low", "medium", "high"])
     common(c)
     c.set_defaults(func=cmd_check)
+
+    lv = sub.add_parser("live", help="stream events and raise findings within ~1 s")
+    src = lv.add_mutually_exclusive_group()
+    src.add_argument("--target", help="user@host: run --remote-cmd there over ssh and read its stdout")
+    src.add_argument("--replay", help="replay a recorded .jsonl at its original pace (demo without a target)")
+    lv.add_argument("--remote-cmd", default="/tmp/kevin/live.sh")
+    lv.add_argument("--speed", type=float, default=1.0, help="replay speed factor (0 = as fast as possible)")
+    lv.add_argument("--window-ms", type=float, default=2000.0, help="rolling analysis window (trace time)")
+    lv.add_argument("--every-ms", type=float, default=500.0, help="re-run detectors this often (wall time)")
+    lv.add_argument("--web", action="store_true", help="serve the live page on 127.0.0.1")
+    lv.add_argument("--port", type=int, default=8765)
+    lv.add_argument("--linger", action="store_true", help="keep the page up after the stream ends")
+    lv.add_argument("--hide-info", action="store_true")
+    common(lv)
+    lv.set_defaults(func=cmd_live)
 
     s = sub.add_parser("synth", help="generate synthetic demo/eval traces (no QNX needed)")
     s.add_argument("scenario", nargs="*", help="scenario names (default: all)")

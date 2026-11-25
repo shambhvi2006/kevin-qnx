@@ -21,7 +21,7 @@ kevin = "kevin.cli:main"
 include = ["kevin*"]
 
 [tool.setuptools.package-data]
-kevin = ["report/assets/*"]
+kevin = ["report/assets/*", "live/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["../tests"]

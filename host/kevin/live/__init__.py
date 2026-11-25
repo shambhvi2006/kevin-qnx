@@ -1,0 +1,154 @@
+"""Live mode (CLAUDE.md §7 Tier 2): rolling-window detectors over a stream of KEVIN JSONL events.
+
+Sources: ``ssh <target> /tmp/kevin/live.sh`` (tracelogger -f - | kevin-export -), stdin, or a recorded
+.jsonl replayed at its original pace (for demos without a target). Every ``tick()`` rebuilds the model
+from the last ``window_ms`` of trace time and runs the same deterministic detectors as `kevin analyze`.
+A finding is announced the first time its (kind, threads) appears; later windows only update it.
+
+Rolling-window caveat: state that began before the window (a lock taken earlier, a thread already
+blocked) is invisible to that window, so live mode can miss what `kevin analyze` on the full capture
+finds. It never invents evidence: every idx it cites is an event it received.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections import deque
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from typing import IO, Any
+
+from ..analysis import Analysis, analyze
+from ..findings import Finding
+from ..ingest.events import Event, event_from_dict
+from ..ingest.jsonl import make_trace
+
+
+@dataclass
+class LiveFinding:
+    finding: Finding
+    first_seen_ns: int          # trace time of the tick that first raised it
+    first_seen_wall: float
+    last_seen_ns: int
+    windows: int = 1
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**self.finding.to_dict(), "first_seen_ms": round(self.first_seen_ns / 1e6, 3),
+                "last_seen_ms": round(self.last_seen_ns / 1e6, 3), "windows": self.windows}
+
+
+@dataclass
+class LiveSession:
+    cfg: dict[str, Any]
+    window_ms: float = 2000.0
+    header: dict[str, Any] = field(default_factory=dict)
+    events: deque[Event] = field(default_factory=deque)
+    findings: dict[tuple[str, tuple[str, ...]], LiveFinding] = field(default_factory=dict)
+    received: int = 0
+    last: Analysis | None = None
+    _next_idx: int = 0
+
+    def feed_line(self, line: str) -> None:
+        line = line.strip()
+        if not line:
+            return
+        obj = json.loads(line)
+        if obj.get("header"):
+            names = {**self.header.get("names", {}), **obj.get("names", {})}
+            self.header.update(obj)
+            self.header["names"] = names
+            return
+        self.feed(event_from_dict(obj, default_idx=self._next_idx))
+
+    def feed(self, e: Event) -> None:
+        self.events.append(e)
+        self._next_idx = max(self._next_idx, e.idx + 1)
+        self.received += 1
+
+    @property
+    def now_ns(self) -> int:
+        return self.events[-1].t_ns if self.events else 0
+
+    def _trim(self) -> None:
+        horizon = self.now_ns - int(self.window_ms * 1e6)
+        while self.events and self.events[0].t_ns < horizon:
+            self.events.popleft()
+
+    def tick(self) -> list[LiveFinding]:
+        """Analyse the current window; return findings seen for the first time."""
+        self._trim()
+        if not self.events:
+            return []
+        trace = make_trace(list(self.events), {**self.header, "header": True}, source="<live>")
+        self.last = a = analyze(trace, self.cfg, offline=True)
+        new = []
+        now = self.now_ns
+        for f in a.findings:
+            key = f.group_key()
+            lf = self.findings.get(key)
+            if lf is None:
+                lf = self.findings[key] = LiveFinding(f, now, time.time(), now)
+                new.append(lf)
+            else:
+                if (f.sev_rank, f.score) >= (lf.finding.sev_rank, lf.finding.score):
+                    lf.finding = f
+                lf.last_seen_ns = now
+                lf.windows += 1
+        return new
+
+    def snapshot(self, lanes_ms: float = 500.0) -> dict[str, Any]:
+        """JSON for the live page: the last ``lanes_ms`` of thread states plus all findings so far."""
+        out: dict[str, Any] = {"now_ms": round(self.now_ns / 1e6, 3), "received": self.received,
+                               "window_ms": self.window_ms, "lanes_ms": lanes_ms, "lanes": [],
+                               "synthetic": bool(self.header.get("synthetic"))}
+        a = self.last
+        if a is not None:
+            t1 = a.trace.t_end
+            t0 = max(a.trace.t_start, t1 - int(lanes_ms * 1e6))
+            for th in a.model.timeline.threads():
+                segs = [[round((iv.t0 - t0) / 1e6, 3), round((min(iv.t1, t1) - iv.t0) / 1e6, 3), iv.state]
+                        for iv in a.model.timeline.between(th, t0, t1)]
+                for s in segs:  # clip intervals that began before the lane window
+                    if s[0] < 0:
+                        s[1] += s[0]
+                        s[0] = 0.0
+                out["lanes"].append({"thread": a.model.label(th), "segs": segs})
+        order = sorted(self.findings.values(), key=lambda lf: (-lf.finding.sev_rank, lf.first_seen_ns))
+        out["findings"] = [lf.to_dict() for lf in order]
+        return out
+
+
+def replay_lines(f: IO[str], speed: float = 1.0) -> Iterator[str]:
+    """Yield JSONL lines from a recorded trace at ``speed`` x real time (0 = as fast as possible)."""
+    start_wall: float | None = None
+    start_t = 0
+    for line in f:
+        if speed > 0 and '"t_ns"' in line:
+            t_ns = json.loads(line)["t_ns"]
+            if start_wall is None:
+                start_wall, start_t = time.monotonic(), t_ns
+            delay = (t_ns - start_t) / 1e9 / speed - (time.monotonic() - start_wall)
+            if delay > 0:
+                time.sleep(delay)
+        yield line
+
+
+def run(session: LiveSession, lines: Iterable[str], every_s: float = 0.5,
+        on_new: Any = None, on_tick: Any = None) -> None:
+    """Feed lines, ticking every ``every_s`` wall seconds (and once at the end of the stream)."""
+    last = time.monotonic()
+    for line in lines:
+        session.feed_line(line)
+        if time.monotonic() - last >= every_s:
+            last = time.monotonic()
+            _tick(session, on_new, on_tick)
+    _tick(session, on_new, on_tick)
+
+
+def _tick(session: LiveSession, on_new: Any, on_tick: Any) -> None:
+    for lf in session.tick():
+        if on_new:
+            on_new(lf)
+    if on_tick:
+        on_tick(session)
