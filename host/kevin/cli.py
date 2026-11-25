@@ -153,6 +153,30 @@ def cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ask(args: argparse.Namespace) -> int:
+    from .agent import MODEL, ask
+
+    cfg = _cfg(args)
+    a = _run(args.trace, argparse.Namespace(offline=True), cfg)
+    ans = ask(a, args.question, offline=args.offline)
+    print(ans.text)
+    note = {"llm": f"answered by {MODEL}; "
+                   f"every cited event was returned by a tool and checked by the validator",
+            "offline": "offline answer: templates only (no ANTHROPIC_API_KEY or --offline)",
+            "offline-fallback": "the LLM answer was rejected or failed; showing the offline answer"}
+    print(f"\n[{note[ans.source]}]", file=sys.stderr)
+    for p in ans.problems:
+        print(f"  rejected: {p}", file=sys.stderr)
+    if args.verbose:
+        for c in ans.tool_calls:
+            print(f"  tool: {c}", file=sys.stderr)
+    if args.json:
+        _write(args.json, dumps({"question": args.question, "answer": ans.text, "source": ans.source,
+                                 "cited": ans.cited, "tool_calls": ans.tool_calls,
+                                 "problems": ans.problems}))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kevin", description="KEVIN: finds real-time bugs in QNX kernel traces.")
     p.add_argument("--version", action="version", version=f"kevin {__version__}")
@@ -201,6 +225,13 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--hide-info", action="store_true")
     common(lv)
     lv.set_defaults(func=cmd_live)
+
+    q = sub.add_parser("ask", help="ask a question about a trace (answers cite event idx)")
+    q.add_argument("trace")
+    q.add_argument("question")
+    q.add_argument("--verbose", "-v", action="store_true", help="print the tool calls made")
+    common(q)
+    q.set_defaults(func=cmd_ask)
 
     s = sub.add_parser("synth", help="generate synthetic demo/eval traces (no QNX needed)")
     s.add_argument("scenario", nargs="*", help="scenario names (default: all)")
