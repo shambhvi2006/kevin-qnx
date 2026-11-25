@@ -70,3 +70,24 @@ def test_lost_sleep_does_not_become_a_missed_deadline():
             b.block("T", "NANOSLEEP", t + 100)
     tr = b.build(end_us=41_000)
     assert findings_of(tr, {"missed_deadline", "jitter"}) == []
+
+
+def test_clean_simulated_traces_have_no_lost_event_gaps():
+    from kevin.synth.scenarios import SCENARIOS
+
+    for name, (build, _) in SCENARIOS.items():
+        gaps = [iv for iv in build_model(build()).timeline.all_intervals() if iv.state == "UNKNOWN"]
+        assert gaps == [], name
+
+
+def test_instant_preemption_by_a_zero_length_run_is_legal():
+    b = builder()
+    b.thread("L", 10)
+    b.thread("H", 30)
+    b.run("L", 0)
+    b.ready("L", 100)
+    b.run("H", 100)            # H runs for 0 us and blocks again at once
+    b.block("H", "NANOSLEEP", 100)
+    b.run("L", 100)
+    b.block("L", "NANOSLEEP", 200)
+    assert "UNKNOWN" not in [s for s, _, _ in _states(b.build(end_us=300), "L")]

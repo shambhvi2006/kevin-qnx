@@ -166,26 +166,28 @@ def _mark_lost(out: dict[str, list[Interval]]) -> None:
             # (a priority change re-logs the same state with a new priority: that one is legal)
             if a.state == b.state and a.state != UNKNOWN and a.prio == b.prio and a.t1 > a.t0:
                 a.state = UNKNOWN
-    # Per-CPU RUNNING intervals, to ask "did anything else run on this CPU then?"
+    # Per-CPU RUNNING intervals (zero-length ones too: an instant preemption is still a preemption),
+    # to ask "did anything else run on this CPU then?"
     runs: dict[int, list[tuple[int, int, str]]] = {}
     for th, ivs in out.items():
         for iv in ivs:
-            if iv.state == "RUNNING" and iv.t1 > iv.t0:
+            if iv.state == "RUNNING":
                 runs.setdefault(iv.cpu, []).append((iv.t0, iv.t1, th))
     starts = {c: sorted(v) for c, v in runs.items()}
     keys = {c: [r[0] for r in v] for c, v in starts.items()}
+    longest = {c: max((t1 - t0 for t0, t1, _ in v), default=0) for c, v in starts.items()}
     for th, ivs in out.items():
         for r, q in zip(ivs, ivs[1:], strict=False):
             if r.state != "RUNNING" or q.state != "READY":
                 continue
-            # (a zero-length READY between two RUNNINGs is a wake that cannot happen while running;
-            # the one legal case, sched_yield() with nobody to yield to, only loses timing data)
+            # (a zero-length READY with nobody else running is a wake while running: impossible; the
+            # one legal case, sched_yield() with nobody to yield to, only loses timing data)
             lst, ks = starts.get(r.cpu, []), keys.get(r.cpu, [])
-            i = max(0, bisect_right(ks, q.t0) - 1)
+            i = bisect_right(ks, q.t0 - longest.get(r.cpu, 0) - 1)
             busy = False
             while i < len(lst) and lst[i][0] <= q.t1:
                 t0, t1, other = lst[i]
-                if other != th and t1 > q.t0 and (t0 < q.t1 or q.t1 == q.t0):
+                if other != th and ((t0 < q.t1 and t1 > q.t0) if q.t1 > q.t0 else t0 <= q.t0 <= t1):
                     busy = True
                     break
                 i += 1
