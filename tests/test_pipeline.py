@@ -100,3 +100,17 @@ def test_cli_analyze_diff_check(tmp_path, capsys):
     assert main(["check", str(before), "--fail-on", "high"]) == 1
     assert main(["check", str(after), "--fail-on", "high"]) == 0
     assert main(["analyze", str(tmp_path / "nope.jsonl")]) == 2
+
+
+def test_symptom_links_to_root_cause_through_any_occurrence():
+    from kevin.findings import correlate
+
+    root = Finding("priority_inversion", "high", (100, 200), ["a/h", "a/l", "a/m"], [1],
+                   title="inv", occurrence_windows=[(100, 200), (5000, 5100)])
+    sym = Finding("missed_deadline", "high", (9000, 9900), ["a/h"], [2],
+                  occurrence_windows=[(5050, 5300), (9000, 9900)])  # worst window overlaps nothing
+    far = Finding("jitter", "medium", (20000, 20100), ["a/h"], [3])
+    correlate([root, sym, far])
+    assert sym.metrics["likely_cause"] == "inv"
+    assert "likely_cause" not in far.metrics
+    assert "occurrence_windows" not in sym.to_dict()

@@ -114,6 +114,7 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
                     f"{ms(deadline)} ms), {len(misses)}/{len(acts)} activations late",
                     occurrences=len(misses),
                     score=resp,
+                    occurrence_windows=[(a.t_wake, a.t_wake + a.response(tl.t_end)) for a in misses],
                 )
             )
 
@@ -145,6 +146,7 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
                     f"(budget {ms(max_lat)} ms)",
                     occurrences=len(late),
                     score=lat,
+                    occurrence_windows=[(a.t_wake, a.t_wake + (a.latency or 0)) for a in late],
                 )
             )
     return out

@@ -27,6 +27,7 @@ class Finding:
     score: float = 0.0  # detector-specific "how bad"; used to pick the worst occurrence
     explanation: str = ""
     explanation_source: str = ""
+    occurrence_windows: list[tuple[int, int]] = field(default_factory=list)  # every merged occurrence
 
     def __post_init__(self) -> None:
         seen: list[int] = []
@@ -56,6 +57,7 @@ class Finding:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d.pop("score", None)
+        d.pop("occurrence_windows", None)
         d["window"] = list(self.window)
         d["id"] = self.digest()
         return d
@@ -78,7 +80,8 @@ def merge_occurrences(findings: list[Finding]) -> list[Finding]:
         metrics["first_at_ms"] = round(min(f.window[0] for f in fs) / 1e6, 3)
         metrics["last_at_ms"] = round(max(f.window[0] for f in fs) / 1e6, 3)
         conf = "inferred" if any(f.confidence == "inferred" for f in fs) else "observed"
-        out.append(replace(worst, occurrences=n, metrics=metrics, confidence=conf))
+        wins = sorted(w for f in fs for w in (f.occurrence_windows or [f.window]))
+        out.append(replace(worst, occurrences=n, metrics=metrics, confidence=conf, occurrence_windows=wins))
     return out
 
 
@@ -102,9 +105,13 @@ def correlate(findings: list[Finding]) -> None:
         if s.kind not in ("missed_deadline", "jitter") or not s.threads:
             continue
         victim = s.threads[0]
+        s_wins = s.occurrence_windows or [s.window]
         for r in roots:
             involved = set(r.threads) | set(r.metrics.get("blocked_dependents", []))
-            overlap = r.window[0] < s.window[1] and s.window[0] < r.window[1]
-            if victim in involved and overlap:
+            if victim not in involved:
+                continue
+            r_wins = r.occurrence_windows or [r.window]
+            # any occurrence of the symptom overlapping any occurrence of the root cause
+            if any(a0 < b1 and b0 < a1 for a0, a1 in s_wins for b0, b1 in r_wins):
                 s.metrics["likely_cause"] = r.title
                 break
