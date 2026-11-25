@@ -67,6 +67,22 @@ uint64_t timeout_ns = 500000;
 TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_REPLY, NULL, &timeout_ns, NULL);
 """
 
+_IST = """\
+/* Give the interrupt's handler thread a priority above everything that may delay it */
+struct sched_param sp = { .sched_priority = 60 };
+pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+
+/* Keep the ISR tiny: let the kernel wake the IST directly */
+struct sigevent ev;
+SIGEV_INTR_INIT(&ev);
+int id = InterruptAttachEvent(irq, &ev, _NTO_INTR_FLAGS_TRK_MSK);
+for (;;) {
+    InterruptWait(0, NULL);
+    handle_device();          /* short; defer heavy work to a lower-priority thread */
+    InterruptUnmask(irq, id);
+}
+"""
+
 SNIPPETS = {
     "priority_inversion": _INHERIT,
     "deadlock": _LOCK_ORDER,
@@ -74,6 +90,7 @@ SNIPPETS = {
     "jitter": _PRIO,
     "starvation": _PRIO,
     "slow_ipc": _REPLY_FIRST,
+    "irq_latency": _IST,
 }
 
 

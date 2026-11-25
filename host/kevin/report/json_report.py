@@ -19,6 +19,8 @@ def analysis_dict(a: Analysis) -> dict[str, Any]:
         "trace": a.summary(),
         "findings": findings,
         "thread_stats": a.stats,
+        "cpus": a.cpus,
+        "irqs": a.irqs,
     }
 
 

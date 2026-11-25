@@ -21,6 +21,9 @@ DEFAULTS: dict[str, Any] = {
     "slow_ipc_us": 2000,
     # period inference for threads without a configured period
     "periodic": {"min_activations": 20, "max_cv": 0.25},
+    # interrupt entry -> IST thread running (per-IRQ overrides: irqs: {<n>: {max_latency_us}})
+    "irq_latency_us": 500,
+    "irqs": {},
     # per-thread budgets: name -> {period_ms, deadline_ms, max_latency_ms}
     "threads": {},
     # per-server budgets: process name -> {max_reply_ms}

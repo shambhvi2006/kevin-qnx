@@ -86,4 +86,27 @@ def render_analysis(a: Analysis, style: Style | None = None, show_info: bool = T
     for i, f in enumerate(findings, 1):
         out.append("")
         out.append(render_finding(i, f, s))
+    out.extend(render_system(a, s))
     return "\n".join(out) + "\n"
+
+
+def render_system(a: Analysis, s: Style) -> list[str]:
+    """Per-CPU utilisation and interrupt latency summary (Tier 2)."""
+    out = ["", s("CPUs", "1")]
+    for c in a.cpus.get("cpus", []):
+        tops = ", ".join(f"{t['thread']} {t['pct']}%" for t in c["top_threads"])
+        out.append(f"    cpu{c['cpu']}: {c['util_pct']}% busy, longest idle {c['longest_idle_ms']} ms "
+                   f"(at {c['longest_idle_at_ms']} ms); top: {tops or '-'}")
+    if a.cpus.get("ncpu", 1) > 1:
+        mig = ", ".join(f"{m['thread']} x{m['count']}" for m in a.cpus.get("migrations", [])[:4])
+        out.append(f"    migrations: {a.cpus.get('migrations_total', 0)}" + (f" ({mig})" if mig else ""))
+    if a.irqs:
+        out.append("")
+        out.append(s("Interrupts", "1") + "  (entry -> handler thread running; IST matched by timing)")
+        for q in a.irqs:
+            lat = ("-" if q["latency_max_us"] is None else
+                   f"p50 {q['latency_p50_us']} us, p99 {q['latency_p99_us']} us, "
+                   f"max {q['latency_max_us']} us at {q['worst_at_ms']} ms")
+            out.append(f"    IRQ {q['irq']}: {q['count']} fired, ISR max {q['isr_max_us']} us, "
+                       f"handler {q['ist'] or '?'}: {lat}")
+    return out

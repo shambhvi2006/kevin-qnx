@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .detectors import run_all
@@ -10,6 +10,8 @@ from .explain import explain_findings
 from .findings import Finding
 from .ingest import Trace
 from .model import Model, build_model
+from .model.cpu import cpu_stats
+from .model.irq import irq_stats
 from .model.stats import thread_stats
 
 
@@ -20,6 +22,8 @@ class Analysis:
     findings: list[Finding]
     stats: dict[str, dict[str, Any]]
     config: dict[str, Any]
+    cpus: dict[str, Any] = field(default_factory=dict)
+    irqs: list[dict[str, Any]] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
         tr = self.trace
@@ -46,4 +50,5 @@ def analyze(trace: Trace, cfg: dict[str, Any], offline: bool = True) -> Analysis
         return d
 
     findings = explain_findings(run_all(model, cfg), offline=offline, lookup=lookup)
-    return Analysis(trace, model, findings, thread_stats(model, cfg), cfg)
+    return Analysis(trace, model, findings, thread_stats(model, cfg), cfg,
+                    cpu_stats(model), irq_stats(model.irq, model.label))

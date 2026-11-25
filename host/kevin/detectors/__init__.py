@@ -7,7 +7,7 @@ from typing import Any
 
 from ..findings import Finding, correlate, merge_occurrences, sort_findings
 from ..model import Model
-from . import deadline, deadlock, inversion, slow_ipc, starvation
+from . import deadline, deadlock, inversion, irq, slow_ipc, starvation
 
 Detector = Callable[[Model, dict[str, Any]], list[Finding]]
 
@@ -17,6 +17,7 @@ DETECTORS: dict[str, Detector] = {
     "deadline": deadline.detect,
     "starvation": starvation.detect,
     "slow_ipc": slow_ipc.detect,
+    "irq": irq.detect,
 }
 
 

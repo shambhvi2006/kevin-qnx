@@ -1,0 +1,4 @@
+scenario: zoo-irq-ok
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected: []

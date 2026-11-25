@@ -15,6 +15,10 @@ max_ready_ms: 50         # READY this long without running -> finding
 # --- slow IPC ---
 slow_ipc_us: 2000        # default MsgReceive -> MsgReply budget for every server
 
+# --- interrupt latency: interrupt entry -> handler (IST) thread running ---
+irq_latency_us: 500      # default budget for every IRQ
+irqs: {}                 # per-IRQ overrides, e.g.  irqs: {9: {max_latency_us: 200}}
+
 # --- period inference for threads without a configured budget ---
 periodic:
   min_activations: 20

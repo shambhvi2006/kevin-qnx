@@ -80,6 +80,11 @@ class TraceBuilder:
     def kexit(self, name: str, t_us: float, call: str, **args: Any) -> None:
         self.emit(t_us, name, "KER_EXIT", call, **args)
 
+    def irq(self, t_us: float, irq: int, ev: str = "INT_ENTR", on: str = "", cpu: int = 0) -> None:
+        """An interrupt event, attributed (like the exporter does) to the thread running on that CPU."""
+        self._raw.append((int(round(t_us * 1000)), self._seq, "INT", ev, on, None, cpu, {"irq": irq}))
+        self._seq += 1
+
     def marker(self, t_us: float) -> None:
         """A CONTROL event that just extends the trace end."""
         self._raw.append((int(round(t_us * 1000)), self._seq, "CONTROL", "TIME", "", None, 0, {}))

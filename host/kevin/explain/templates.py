@@ -18,7 +18,8 @@ def _cite(f: Finding, n: int | None = None) -> str:
 def _inferred_note(f: Finding) -> str:
     if f.confidence != "inferred":
         return ""
-    how = f.metrics.get("holder_found_by") or "reconstructed from surrounding events"
+    how = (f.metrics.get("holder_found_by") or f.metrics.get("ist_found_by")
+           or "reconstructed from surrounding events")
     return f" Note: part of this chain is inferred, not observed directly ({how})."
 
 
@@ -139,6 +140,18 @@ def _slow_ipc(f: Finding) -> str:
     )
 
 
+def _irq(f: Finding) -> str:
+    m = f.metrics
+    who = ", ".join(f"{p['thread']} ({p['us']} us)" for p in m.get("preempted_by", [])[:2])
+    return (
+        f"IRQ {m['irq']} fired and its ISR took {m['isr_us']} us, but its handler thread {f.threads[0]} "
+        f"only started running {m['latency_us']} us after the interrupt (budget {m['budget_us']} us): it "
+        f"was ready for {m['ready_to_run_us']} us without the CPU."
+        + (f" The CPU went to {who}." if who else "")
+        + f" Evidence: {_cite(f)}." + _occ(f) + _inferred_note(f)
+    )
+
+
 TEMPLATES: dict[str, Callable[[Finding], str]] = {
     "priority_inversion": _inversion,
     "priority_inheritance": _inheritance,
@@ -148,6 +161,7 @@ TEMPLATES: dict[str, Callable[[Finding], str]] = {
     "jitter": _jitter,
     "starvation": _starvation,
     "slow_ipc": _slow_ipc,
+    "irq_latency": _irq,
 }
 
 

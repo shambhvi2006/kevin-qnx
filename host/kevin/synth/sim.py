@@ -140,6 +140,11 @@ class Kernel:
         return ("reply", rcvid)
 
     @staticmethod
+    def interrupt_wait(irq: int) -> Op:
+        """Block in INTR until ``irq`` fires (an IST thread: InterruptAttachEvent + InterruptWait)."""
+        return ("intr_wait", irq)
+
+    @staticmethod
     def pulse(chan: str, code: int = 1) -> Op:
         return ("pulse", chan, code)
 
@@ -161,6 +166,7 @@ class Sim:
         self._next_rcvid = 1
         self._connected: set[tuple[int, int]] = set()
         self.cur: _Thread | None = None
+        self._irq_pending: dict[int, int] = {}
 
     # -- setup -------------------------------------------------------------
     def thread(self, name: str, proc: str, prio: int, prog: Program) -> None:
@@ -182,6 +188,11 @@ class Sim:
 
     def timer_pulse(self, chan: str, period_us: float, offset_us: float, code: int = 2) -> None:
         self._push(int(offset_us * 1000), "pulse", chan, code, int(period_us * 1000))
+
+    def irq_source(self, irq: int, period_us: float, offset_us: float, isr_us: float = 4.0) -> None:
+        """A periodic hardware interrupt: INT_ENTR/INT_EXIT around a short ISR that steals ``isr_us``
+        from whatever is running, then wakes the IST thread waiting in InterruptWait."""
+        self._push(int(offset_us * 1000), "irq", irq, int(isr_us * 1000), int(period_us * 1000))
 
     # -- helpers -----------------------------------------------------------
     def _push(self, t: int, kind: str, obj: Any, code: int = 0, period: int = 0) -> None:
@@ -368,6 +379,15 @@ class Sim:
             self._make_ready(client)
             self._reprio(th)
             return self._eff(client) <= self._eff(th)
+        if kind == "intr_wait":
+            irq = op[1]
+            self._emit(th, "KER_CALL", "InterruptWait")
+            if self._irq_pending.get(irq):
+                self._irq_pending[irq] -= 1
+                return True
+            th.blocked_on = ("irq", irq)
+            self._set_state(th, "INTR")
+            return False
         if kind == "pulse":
             ch = self.chans[op[1]]
             self._connect(th, ch)
@@ -383,6 +403,23 @@ class Sim:
             if kind == "wake":
                 if obj.state == "NANOSLEEP":
                     self._make_ready(obj)
+            elif kind == "irq":
+                on = self.cur.name if self.cur is not None and self.cur.state == "RUNNING" else ""
+                self.b.irq(t / 1000.0, obj, "INT_ENTR", on)
+                if self.cur is not None and self.cur.state == "RUNNING":
+                    self.cur.remaining += code  # the ISR steals CPU time from the running thread
+                self._push(t + code, "irq_done", obj, 0, 0)
+                if period:
+                    self._push(t + period, kind, obj, code, period)
+            elif kind == "irq_done":
+                on = self.cur.name if self.cur is not None and self.cur.state == "RUNNING" else ""
+                self.b.irq(t / 1000.0, obj, "INT_EXIT", on)
+                ist = next((x for x in self.threads if x.state == "INTR" and x.blocked_on == ("irq", obj)), None)
+                if ist is None:
+                    self._irq_pending[obj] = self._irq_pending.get(obj, 0) + 1
+                else:
+                    self._emit(ist, "KER_EXIT", "InterruptWait", irq=obj)
+                    self._make_ready(ist)
             else:
                 self._deliver_pulse(self.chans[obj], code)
                 if period:

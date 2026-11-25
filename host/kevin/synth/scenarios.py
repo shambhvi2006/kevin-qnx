@@ -326,6 +326,28 @@ def zoo_clean(seed: int = 8) -> Trace:
     return s.run(200_000, meta={"scenario": "zoo_clean"})
 
 
+def zoo_irq(ist_prio: int = 40, seed: int = 9) -> Trace:
+    """A 1 kHz device interrupt whose IST thread sits below a CPU-heavy worker (ist_prio=60: fixed)."""
+    s = Sim(seed)
+
+    def ist(k: Kernel):
+        while True:
+            yield k.interrupt_wait(9)
+            yield k.compute(40, 0.1)
+
+    def dsp(k: Kernel):
+        t = 7_300.0
+        while True:
+            yield k.sleep_until(t)
+            t += 20_000
+            yield k.compute(2200)
+
+    s.thread("irq_handler", "zoo_irq", ist_prio, ist)
+    s.thread("dsp_worker", "zoo_irq", 50, dsp)
+    s.irq_source(9, period_us=1000, offset_us=250, isr_us=3)
+    return s.run(200_000, meta={"scenario": "zoo_irq" if ist_prio < 50 else "zoo_irq_ok"})
+
+
 # name -> (builder, labels)
 SCENARIOS: dict[str, tuple[Callable[[], Trace], dict[str, Any]]] = {
     "armctl-inversion": (lambda: armctl("inversion"), {
@@ -376,4 +398,9 @@ SCENARIOS: dict[str, tuple[Callable[[], Trace], dict[str, Any]]] = {
         "also_ok": ["missed_deadline"],
     }),
     "zoo-clean": (zoo_clean, {"expected": []}),
+    "zoo-irq": (zoo_irq, {
+        "expected": [{"kind": "irq_latency", "threads": ["zoo_irq/irq_handler", "zoo_irq/dsp_worker"]}],
+        "also_ok": ["jitter", "missed_deadline"],
+    }),
+    "zoo-irq-ok": (lambda: zoo_irq(60), {"expected": []}),
 }

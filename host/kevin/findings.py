@@ -83,7 +83,8 @@ def merge_occurrences(findings: list[Finding]) -> list[Finding]:
 
 
 # Root causes are listed before the symptoms they produce (missed deadlines, jitter).
-ROOT_CAUSE_KINDS = ("msg_deadlock", "deadlock", "priority_inversion", "slow_ipc", "starvation")
+ROOT_CAUSE_KINDS = ("msg_deadlock", "deadlock", "priority_inversion", "slow_ipc", "starvation",
+                    "irq_latency")
 
 
 def sort_findings(findings: list[Finding]) -> list[Finding]:

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from ..ingest.events import Trace
 from .ipc import IpcModel, build_ipc
+from .irq import IrqSample, build_irq
 from .sync import SyncIndex
 from .timeline import Timeline, build_timeline
 from .waitgraph import Edge, build_waitgraph
@@ -16,6 +17,7 @@ class Model:
     sync: SyncIndex
     ipc: IpcModel
     edges: list[Edge]
+    irq: list[IrqSample] = field(default_factory=list)
     _pid_threads: dict[int, list[str]] = field(default_factory=dict, repr=False)
 
     def label(self, key: str) -> str:
@@ -41,4 +43,4 @@ def build_model(trace: Trace) -> Model:
     tl = build_timeline(trace)
     sync = SyncIndex(trace)
     ipc = build_ipc(trace)
-    return Model(trace, tl, sync, ipc, build_waitgraph(tl, sync, ipc))
+    return Model(trace, tl, sync, ipc, build_waitgraph(tl, sync, ipc), build_irq(trace, tl))

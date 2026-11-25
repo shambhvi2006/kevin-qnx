@@ -1,0 +1,11 @@
+scenario: zoo-irq
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: irq_latency
+  threads:
+  - zoo_irq/irq_handler
+  - zoo_irq/dsp_worker
+also_ok:
+- jitter
+- missed_deadline

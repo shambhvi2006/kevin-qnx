@@ -1,15 +1,16 @@
-## KEVIN eval: 13 labelled traces (13 synthetic, 0 real QNX captures)
+## KEVIN eval: 15 labelled traces (15 synthetic, 0 real QNX captures)
 
 | detector | TP | FP | FN | precision | recall |
 |---|---:|---:|---:|---:|---:|
 | deadlock | 1 | 0 | 0 | 1.00 | 1.00 |
+| irq_latency | 1 | 0 | 0 | 1.00 | 1.00 |
 | jitter | 1 | 0 | 0 | 1.00 | 1.00 |
 | missed_deadline | 4 | 0 | 0 | 1.00 | 1.00 |
 | msg_deadlock | 2 | 0 | 0 | 1.00 | 1.00 |
 | priority_inversion | 2 | 0 | 0 | 1.00 | 1.00 |
 | slow_ipc | 2 | 0 | 0 | 1.00 | 1.00 |
 | starvation | 1 | 0 | 0 | 1.00 | 1.00 |
-| **all** | 13 | 0 | 0 | 1.00 | 1.00 |
+| **all** | 14 | 0 | 0 | 1.00 | 1.00 |
 
 | scenario | expected | TP | FP | FN | finding kinds |
 |---|---:|---:|---:|---:|---|
@@ -22,6 +23,8 @@
 | zoo-clean (synthetic) | 0 | 0 | 0 | 0 | - |
 | zoo-inherit-ok (synthetic) | 0 | 0 | 0 | 0 | - |
 | zoo-inversion (synthetic) | 1 | 1 | 0 | 0 | priority_inversion |
+| zoo-irq (synthetic) | 1 | 1 | 0 | 0 | irq_latency, jitter, missed_deadline |
+| zoo-irq-ok (synthetic) | 0 | 0 | 0 | 0 | - |
 | zoo-jitter (synthetic) | 1 | 1 | 0 | 0 | jitter, missed_deadline |
 | zoo-msg-deadlock (synthetic) | 1 | 1 | 0 | 0 | msg_deadlock |
 | zoo-slow-ipc (synthetic) | 1 | 1 | 0 | 0 | slow_ipc |
