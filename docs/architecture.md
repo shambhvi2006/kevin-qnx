@@ -10,6 +10,12 @@
 3. **Model.**
    * `model/timeline.py`: per-thread state intervals with priority (including boosts) and CPU. A
      blocked state picks up the `sync` / `coid` / `owner` of the kernel call that caused it.
+   * Lost events: tracelogger drops events when its buffers overflow. Impossible sequences (a thread
+     starts RUNNING on a CPU another thread is still RUNNING on; a READY thread blocks without having
+     run; the same state and priority logged twice; a thread "preempted" while nothing else ran on its
+     CPU) turn the unexplained stretch into an `UNKNOWN` interval. Activations that contain one are
+     left out of every timing claim (`unverifiable_activations`), and reports count the gaps.
+     `eval/robustness.py` measures the effect.
    * `model/sync.py`: who holds the object a thread waits on. An `owner` recorded in the trace counts
      as *observed*; otherwise KEVIN uses the next thread that unlocks / posts / signals it, marked
      *inferred*.
@@ -57,10 +63,14 @@
   (matching findings + templates).
 * **Interrupts and CPUs** (`model/irq.py`, `model/cpu.py`): per-IRQ ISR time, entry → IST-running
   latency histogram; per-CPU utilisation, longest idle gap, migrations. Shown in the terminal and JSON.
+* **`kevin demo`** (`kevin/demo.py`): generates the story traces and writes every report (analyze,
+  diff, what-if) plus an index page, offline.
+* **`kevin check` outputs**: exit code, `--json`, `--junit` (one test case per detector, failures carry
+  the finding, its threads and evidence) and `--summary` (Markdown, appended to `$GITHUB_STEP_SUMMARY`).
 * **`kevin whatif`** (`kevin/sim/`): turns each thread's recorded behaviour into a program (CPU bursts
   between kernel calls, sleeps to their recorded wake times, semaphores, message passing, pulses,
   interrupt waits; timer pulses and interrupts injected at recorded times), replays it on the simulator
-  below with new priorities, and diffs the findings. It first replays with no changes and reports
+  below (same CPU count as the trace) with new priorities, and diffs the findings (`--html` too). It first replays with no changes and reports
   whether that reproduces the recorded findings. Uncontended mutex locks are invisible, so lock spans
   are reconstructed from waiters' lock calls; always labelled "simulation, approximate".
 * **`eval/llm_baseline.py`**: the LLM alone on a raw excerpt (best case: centred on the bug) vs KEVIN,
@@ -68,7 +78,8 @@
 
 ## Synthetic traces
 
-`host/kevin/synth/sim.py` is a single-CPU strict-priority scheduler that runs generator-based
+`host/kevin/synth/sim.py` is an N-CPU global strict-priority scheduler (a preempted thread goes back
+to its last CPU when it is free) that runs generator-based
 thread programs and emits the same JSONL KEVIN reads from QNX. It models semaphores (no
 inheritance), mutexes with optional PTHREAD_PRIO_INHERIT (no kernel event for uncontended locks,
 like QNX), synchronous message passing with server priority inheritance, pulses, timers and

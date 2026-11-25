@@ -255,6 +255,7 @@ scp root@<target>:/tmp/kevin/armctl-inversion.* traces/armctl-inversion/
 - [ ] `kevin_export.c`: `traceparser_cs_range()` signature, `_TRACE_MAX_*_NUM` bounds, `traceparser_get_info()` keys (cycles/sec, ncpu), CONTROLTIME msb handling, `/dev/stdin` streaming.
 - [ ] Kernel-call arg word offsets: `MsgSendv` coid, `MsgReceivev` exit (rcvid + client pid/tid), `MsgReplyv` rcvid, `ConnectAttach` pid/chid + coid on exit, `Sync*` sync address, and how to decode `sync->__owner` into `pid/tid` (exporter emits `owner_raw` for now; the host wants `owner`).
 - [ ] PROCCREATE_NAME / thread-name event layouts; whether thread names set by `pthread_setname_np` appear in the trace.
+- [ ] On SMP, is the `cpu` of a `THRUNNING` event the CPU the thread runs on? (The lost-event rules in `model/timeline.py` assume so.) Does tracelogger filtering (by pid/class) hide threads that preempt traced ones? (That would show up as "unknown" gaps.)
 - [ ] `tracelogger` flags used by `capture.sh` (`-w -s <secs> -f <file>`), `qcc -V` target names in the Makefile, traceprinter 8.0 text layout (fallback parser).
 
 ## 15. Demo script (3 min)

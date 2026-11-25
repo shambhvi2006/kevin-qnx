@@ -115,9 +115,18 @@ kevin check traces/armctl-fixed -c kevin.example.yaml --fail-on high; echo $?   
 kevin check traces/armctl-inversion -c kevin.example.yaml --fail-on high; echo $?   # 1
 ```
 
+For CI dashboards add `--junit kevin-junit.xml` (one test case per detector) and
+`--summary "$GITHUB_STEP_SUMMARY"` (a Markdown table on the GitHub Actions run page).
+
 Copy `examples/ci/kevin-check.yml` into `.github/workflows/`.
 
 ## 9. Extras
+
+Everything in this codelab, as reports with an index page, in one command:
+
+```bash
+kevin demo --open
+```
 
 Ask a question (answers cite event numbers; without `ANTHROPIC_API_KEY` you get the matching findings):
 
