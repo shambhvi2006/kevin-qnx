@@ -67,3 +67,18 @@ def test_per_cpu_utilisation_idle_and_migrations():
     assert c0["longest_idle_ms"] == 0.4  # 500..900 us
     assert st["migrations_total"] == 2
     assert {m["thread"] for m in st["migrations"]} == {"app/a", "app/b"}
+
+
+def test_html_report_has_cpu_and_interrupt_sections():
+    import json
+    import re
+
+    from kevin.report.html import render_html
+
+    page = render_html(analyze(zoo_irq(), cfg()))
+    data = json.loads(re.search(r'id="kevin-data" type="application/json">(.*?)</script>', page, re.S)
+                      .group(1).replace("<\\/", "</"))
+    assert data["cpus"]["cpus"][0]["util_pct"] > 0
+    assert data["irqs"][0]["irq"] == 9 and data["irqs"][0]["worst_us"] is not None
+    assert 'id="irqsec"' in page and 'id="cpus"' in page
+    assert "http://" not in page and "https://" not in page  # still self-contained

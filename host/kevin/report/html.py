@@ -53,9 +53,13 @@ def report_data(a: Analysis) -> dict[str, Any]:
         d["window_us"] = [round((f.window[0] - t0) / 1000, 2), round((f.window[1] - t0) / 1000, 2)]
         d["fix_snippet"] = fix_snippet(f)
         findings.append(d)
+    irqs = []
+    for q in a.irqs:
+        worst_us = None if q["worst_at_ms"] is None else round(q["worst_at_ms"] * 1000 - t0 / 1000, 2)
+        irqs.append({**q, "worst_us": worst_us})
     return {"summary": a.summary(), "states": STATES, "lanes": lanes, "events": events,
             "findings": findings, "stats": list(a.stats.values()),
-            "dropped_slivers": min_ns > 0}
+            "cpus": a.cpus, "irqs": irqs, "dropped_slivers": min_ns > 0}
 
 
 def _first_pid(a: Analysis) -> str:

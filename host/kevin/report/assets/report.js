@@ -240,6 +240,44 @@
   document.getElementById("stats").innerHTML = `<table><tr>${cols.map((c) => `<th>${c[1]}</th>`).join("")}</tr>` +
     D.stats.map((s) => `<tr>${cols.map(([k]) => `<td class="${k === "thread" ? "" : "num"}">${s[k] ?? ""}</td>`).join("")}</tr>`).join("") + "</table>";
 
+  // ---------- CPUs ----------
+  const C = D.cpus || {};
+  document.getElementById("cpus").innerHTML = (C.cpus || []).map((c) =>
+    `<div class="cpurow"><b>cpu${c.cpu}</b>` +
+    `<div class="bar" title="${c.busy_ms} ms busy"><i style="width:${Math.min(100, c.util_pct)}%"></i><b>${c.util_pct}%</b></div>` +
+    `<div class="muted">${c.top_threads.map((t) => `${esc(t.thread)} ${t.pct}%`).join(" · ") || "idle"}` +
+    ` · longest idle ${c.longest_idle_ms} ms at ${c.longest_idle_at_ms} ms</div></div>`).join("") +
+    ((C.ncpu || 1) > 1 ? `<p class="hint">Thread migrations between cores: <b>${C.migrations_total}</b>` +
+      (C.migrations.length ? " (" + C.migrations.slice(0, 5).map((m) => `${esc(m.thread)} ×${m.count}`).join(", ") + ")" : "") + "</p>" : "");
+
+  // ---------- interrupts ----------
+  const Q = D.irqs || [];
+  if (Q.length) {
+    document.getElementById("irqsec").hidden = false;
+    const budget = {};
+    D.findings.filter((f) => f.kind === "irq_latency").forEach((f) => { budget[f.metrics.irq] = f.metrics.budget_us; });
+    const late = new Set(Object.keys(budget).map(Number));
+    const hist = (q) => {
+      const max = Math.log1p(Math.max(1, ...q.hist));  // log scale: rare late samples stay visible
+      const lbl = q.hist_edges_us.map((e) => "<" + (e >= 1000 ? e / 1000 + "ms" : e + "us")).concat(["≥" + q.hist_edges_us.at(-1) / 1000 + "ms"]);
+      return `<div class="hist" title="entry → handler running: count per bucket (log scale)">` + q.hist.map((n, i) =>
+        `<div><i class="${late.has(q.irq) && (i ? q.hist_edges_us[i - 1] : 0) >= budget[q.irq] ? "late" : ""}" style="height:${(Math.log1p(n) / max) * 32}px" title="${lbl[i]}: ${n}"></i><span>${lbl[i]}</span></div>`).join("") + "</div>";
+    };
+    document.getElementById("irqs").innerHTML = `<div class="tablewrap"><table><tr><th>IRQ</th><th>fired</th><th>handler thread</th>` +
+      `<th>ISR max us</th><th>p50 us</th><th>p99 us</th><th>max us</th><th>latency histogram</th></tr>` +
+      Q.map((q, i) => `<tr class="irqrow" data-i="${i}"><td class="num">${q.irq}${late.has(q.irq) ? ' <span class="sev high">late</span>' : ""}</td>` +
+        `<td class="num">${q.count}</td><td>${esc(q.ist || "not found")}</td><td class="num">${q.isr_max_us ?? ""}</td>` +
+        `<td class="num">${q.latency_p50_us ?? ""}</td><td class="num">${q.latency_p99_us ?? ""}</td>` +
+        `<td class="num">${q.latency_max_us ?? ""}</td><td>${hist(q)}</td></tr>`).join("") + "</table></div>";
+    document.querySelectorAll("tr.irqrow").forEach((el) => el.addEventListener("click", () => {
+      const q = Q[+el.dataset.i];
+      if (q.worst_us != null) {
+        zoomTo(q.worst_us - 500, q.worst_us + 2500);
+        document.getElementById("tlwrap").scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }));
+  }
+
   window.addEventListener("resize", resize);
   resize();
   if (D.findings.length) select(0);

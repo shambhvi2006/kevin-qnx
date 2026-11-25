@@ -31,6 +31,14 @@
     <div class="ipc">{{IPC_SVG}}</div>
     <h2>Per-thread timing</h2>
     <div id="stats"></div>
+    <h2>CPUs</h2>
+    <p class="hint">Share of the trace each core spent running threads, the threads that used it most, and the longest stretch it sat idle.</p>
+    <div id="cpus"></div>
+    <section id="irqsec" hidden>
+      <h2>Interrupts</h2>
+      <p class="hint">Interrupt entry &rarr; its handler (IST) thread running. The IRQ &rarr; thread link is matched by timing, so it is <span class="conf inferred">inferred</span>. Click a row to jump to its worst case.</p>
+      <div id="irqs"></div>
+    </section>
   </section>
 </main>
 <script id="kevin-data" type="application/json">{{DATA}}</script>
