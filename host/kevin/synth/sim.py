@@ -56,6 +56,7 @@ class _Thread:
     serving: _Thread | None = None
     blocked_on: Any = None
     prio_emitted: int = -1
+    cpu: int = 0
 
 
 @dataclass
@@ -150,10 +151,11 @@ class Kernel:
 
 
 class Sim:
-    def __init__(self, seed: int = 0):
+    def __init__(self, seed: int = 0, ncpu: int = 1):
         self.rng = random.Random(seed)
         self.t = 0
-        self.b = TraceBuilder(ncpu=1)
+        self.ncpu = ncpu
+        self.b = TraceBuilder(ncpu=ncpu)
         self.k = Kernel(self)
         self.threads: list[_Thread] = []
         self.sems: dict[str, _Sem] = {}
@@ -165,7 +167,7 @@ class Sim:
         self._ready_seq = 0
         self._next_rcvid = 1
         self._connected: set[tuple[int, int]] = set()
-        self.cur: _Thread | None = None
+        self.on_cpu: list[_Thread | None] = [None] * ncpu
         self._irq_pending: dict[int, int] = {}
 
     # -- setup -------------------------------------------------------------
@@ -220,12 +222,13 @@ class Sim:
         return p
 
     def _emit(self, th: _Thread, cls: str, ev: str, **args: Any) -> None:
-        self.b.emit(self.t / 1000.0, th.name, cls, ev, prio=self._eff(th), **args)
+        self.b.emit(self.t / 1000.0, th.name, cls, ev, prio=self._eff(th), cpu=th.cpu, **args)
 
     def _set_state(self, th: _Thread, state: str, **args: Any) -> None:
         th.state = state
         th.prio_emitted = self._eff(th)
-        self.b.state(th.name, state, self.t / 1000.0, prio=th.prio_emitted, **args)
+        self.b.emit(self.t / 1000.0, th.name, "THREAD", "TH" + state, prio=th.prio_emitted, cpu=th.cpu,
+                    **args)
 
     def _reprio(self, th: _Thread | None, depth: int = 0) -> None:
         if th is None or depth > 8:
@@ -412,15 +415,17 @@ class Sim:
                 if obj.state == "NANOSLEEP":
                     self._make_ready(obj)
             elif kind == "irq":
-                on = self.cur.name if self.cur is not None and self.cur.state == "RUNNING" else ""
+                cur = self.on_cpu[0]  # interrupts are delivered to CPU 0
+                on = cur.name if cur is not None and cur.state == "RUNNING" else ""
                 self.b.irq(t / 1000.0, obj, "INT_ENTR", on)
-                if self.cur is not None and self.cur.state == "RUNNING":
-                    self.cur.remaining += code  # the ISR steals CPU time from the running thread
+                if cur is not None and cur.state == "RUNNING":
+                    cur.remaining += code  # the ISR steals CPU time from the running thread
                 self._push(t + code, "irq_done", obj, 0, 0)
                 if period:
                     self._push(t + period, kind, obj, code, period)
             elif kind == "irq_done":
-                on = self.cur.name if self.cur is not None and self.cur.state == "RUNNING" else ""
+                cur = self.on_cpu[0]
+                on = cur.name if cur is not None and cur.state == "RUNNING" else ""
                 self.b.irq(t / 1000.0, obj, "INT_EXIT", on)
                 ist = next((x for x in self.threads if x.state == "INTR" and x.blocked_on == ("irq", obj)), None)
                 if ist is None:
@@ -433,15 +438,31 @@ class Sim:
                 if period:
                     self._push(t + period, kind, obj, code, period)
 
-    def _pick(self) -> _Thread | None:
-        best = None
-        for th in self.threads:
-            if th.state not in ("READY", "RUNNING"):
+    def _select(self) -> list[_Thread]:
+        """The ncpu highest-priority runnable threads (FIFO within a priority)."""
+        ready = [th for th in self.threads if th.state in ("READY", "RUNNING")]
+        ready.sort(key=lambda th: (self._eff(th), -th.ready_seq), reverse=True)
+        return ready[: self.ncpu]
+
+    def _dispatch(self) -> None:
+        chosen = self._select()
+        keep = set(map(id, chosen))
+        # Preempt running threads that lost their CPU.
+        for c, th in enumerate(self.on_cpu):
+            if th is not None and (id(th) not in keep or th.state != "RUNNING"):
+                if th.state == "RUNNING":
+                    self._set_state(th, "READY")
+                self.on_cpu[c] = None
+        # Place newly chosen threads: their last CPU if free, else the lowest free CPU.
+        running = {id(th) for th in self.on_cpu if th is not None}
+        for th in chosen:
+            if id(th) in running:
                 continue
-            key = (self._eff(th), -th.ready_seq)
-            if best is None or key > best[0]:
-                best = (key, th)
-        return best[1] if best else None
+            free = [c for c, x in enumerate(self.on_cpu) if x is None]
+            c = th.cpu if th.cpu in free else free[0]
+            self.on_cpu[c] = th
+            th.cpu = c
+            self._set_state(th, "RUNNING")
 
     def run(self, until_us: float, meta: dict[str, Any] | None = None) -> Trace:
         until = int(until_us * 1000)
@@ -451,24 +472,20 @@ class Sim:
             if guard > 50_000_000:
                 raise RuntimeError("simulation did not converge")
             self._fire_timers()
-            nxt = self._pick()
-            if nxt is not self.cur:
-                if self.cur is not None and self.cur.state == "RUNNING":
-                    self._set_state(self.cur, "READY")
-                if nxt is not None:
-                    self._set_state(nxt, "RUNNING")
-                self.cur = nxt
+            self._dispatch()
             if self.t >= until:
                 break
             nt = self._timers[0][0] if self._timers else until
-            cur = self.cur
-            if cur is None:
+            busy = [th for th in self.on_cpu if th is not None]
+            if not busy:
                 self.t = min(nt, until)
                 continue
-            if cur.remaining == 0:
-                self._advance(cur)
+            done = next((th for th in busy if th.remaining == 0), None)
+            if done is not None:
+                self._advance(done)
                 continue
-            t_next = min(self.t + cur.remaining, nt, until)
-            cur.remaining -= t_next - self.t
+            t_next = min(self.t + min(th.remaining for th in busy), nt, until)
+            for th in busy:
+                th.remaining -= t_next - self.t
             self.t = t_next
         return self.b.build(end_us=until_us, meta={"synthetic": True, **(meta or {})})

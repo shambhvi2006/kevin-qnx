@@ -1,4 +1,4 @@
-## KEVIN eval: 15 labelled traces (15 synthetic, 0 real QNX captures)
+## KEVIN eval: 17 labelled traces (17 synthetic, 0 real QNX captures)
 
 | detector | TP | FP | FN | precision | recall |
 |---|---:|---:|---:|---:|---:|
@@ -7,10 +7,10 @@
 | jitter | 1 | 0 | 0 | 1.00 | 1.00 |
 | missed_deadline | 4 | 0 | 0 | 1.00 | 1.00 |
 | msg_deadlock | 2 | 0 | 0 | 1.00 | 1.00 |
-| priority_inversion | 2 | 0 | 0 | 1.00 | 1.00 |
+| priority_inversion | 3 | 0 | 0 | 1.00 | 1.00 |
 | slow_ipc | 2 | 0 | 0 | 1.00 | 1.00 |
 | starvation | 1 | 0 | 0 | 1.00 | 1.00 |
-| **all** | 14 | 0 | 0 | 1.00 | 1.00 |
+| **all** | 15 | 0 | 0 | 1.00 | 1.00 |
 
 | scenario | expected | TP | FP | FN | finding kinds |
 |---|---:|---:|---:|---:|---|
@@ -28,4 +28,6 @@
 | zoo-jitter (synthetic) | 1 | 1 | 0 | 0 | jitter, missed_deadline |
 | zoo-msg-deadlock (synthetic) | 1 | 1 | 0 | 0 | msg_deadlock |
 | zoo-slow-ipc (synthetic) | 1 | 1 | 0 | 0 | slow_ipc |
+| zoo-smp-inversion (synthetic) | 1 | 1 | 0 | 0 | priority_inversion |
+| zoo-smp-ok (synthetic) | 0 | 0 | 0 | 0 | - |
 | zoo-starve (synthetic) | 1 | 1 | 0 | 0 | starvation |

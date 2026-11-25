@@ -8,7 +8,8 @@ at their recorded times. Then the scheduler runs again with the requested priori
 detectors are run on the result.
 
 What it cannot know (and so approximates):
-* single CPU only; recorded CPU demand is assumed not to depend on scheduling;
+* global strict-priority scheduling on the trace's CPU count (no affinity / partitions); recorded
+  CPU demand is assumed not to depend on scheduling;
 * uncontended mutex locks are invisible in a trace, so a mutex is held from the start of the CPU burst
   before a recorded unlock until that unlock, and a waiter releases after its next burst;
 * branches on message content are not replayed: a server replies to whatever it received last.
@@ -54,6 +55,7 @@ class Plan:
     pulses: list[tuple[float, str, int]] = field(default_factory=list)  # (t_us, chan, code)
     irqs: list[tuple[float, int, float]] = field(default_factory=list)  # (t_us, irq, isr_us)
     end_us: float = 0.0
+    ncpu: int = 1
     notes: list[str] = field(default_factory=list)
 
 
@@ -64,8 +66,7 @@ def _us(ns: int) -> float:
 def build_plan(a: Analysis) -> Plan:  # noqa: C901 - one pass over a thread's events
     tr: Trace = a.trace
     plan = Plan(end_us=_us(tr.t_end))
-    if tr.ncpu > 1:
-        plan.notes.append(f"trace has {tr.ncpu} CPUs; the replay schedules everything on one CPU")
+    plan.ncpu = max(1, tr.ncpu)
     for k, v in tr.names.items():
         if "/" not in k:
             plan.procs[int(k)] = v
@@ -340,7 +341,7 @@ class WhatIf:
 
 
 def replay(a: Analysis, plan: Plan, prios: dict[str, int] | None = None) -> Trace:
-    sim = Sim(seed=0)
+    sim = Sim(seed=0, ncpu=plan.ncpu)
     for pid, name in sorted(plan.procs.items()):
         sim.b.process(name, pid)
     for name, init in plan.sems.items():

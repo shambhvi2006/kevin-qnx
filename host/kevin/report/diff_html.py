@@ -55,7 +55,7 @@ def render_diff_html(before: Analysis, after: Analysis, d: DiffResult,
                     "treat this prediction with extra care")
         notes = "".join(f"<li>{escape(n)}</li>" for n in simulation.get("notes", []))
         sim_html = (f"<div class='simbanner'><b>Simulation, approximate.</b> KEVIN replayed the recorded CPU "
-                    f"demand on a 1-CPU strict-priority model with: {ch}. Replay fidelity: {fid}."
+                    f"demand on a {after.trace.ncpu}-CPU strict-priority model with: {ch}. Replay fidelity: {fid}."
                     f"{'<ul>' + notes + '</ul>' if notes else ''}</div>")
     tag = "what-if (simulation)" if simulation is not None else "before / after"
     left, right = ("replay as recorded", "replay with changes") if simulation is not None else ("before", "after")

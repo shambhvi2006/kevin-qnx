@@ -348,6 +348,50 @@ def zoo_irq(ist_prio: int = 40, seed: int = 9) -> Trace:
     return s.run(200_000, meta={"scenario": "zoo_irq" if ist_prio < 50 else "zoo_irq_ok"})
 
 
+def zoo_smp_inversion(mids: int = 2, ncpu: int = 2, seed: int = 10) -> Trace:
+    """Priority inversion on a multicore: it needs as many medium-priority hogs as there are CPUs.
+
+    mids=2 on 2 CPUs: both cores are busy with medium threads, the semaphore holder cannot run.
+    mids=1 on 2 CPUs: the holder runs on the free core, so there is no inversion (negative case).
+    """
+    s = Sim(seed, ncpu=ncpu)
+    s.semaphore("res", 1)
+
+    def low(k: Kernel):
+        t = 0.0
+        while True:
+            yield k.sleep_until(t)
+            t += 20_000
+            yield k.sem_wait("res")
+            yield k.compute(3000)
+            yield k.sem_post("res")
+
+    def high(k: Kernel):
+        t = 500.0
+        while True:
+            yield k.sleep_until(t)
+            t += 20_000
+            yield k.sem_wait("res")
+            yield k.compute(100)
+            yield k.sem_post("res")
+
+    def mid(start: float):
+        def prog(k: Kernel):
+            t = start
+            while True:
+                yield k.sleep_until(t)
+                t += 20_000
+                yield k.compute(8000)
+        return prog
+
+    proc = "zoo_smp"
+    s.thread("low", proc, 10, low)
+    s.thread("high", proc, 40, high)
+    for i in range(mids):
+        s.thread(f"mid{i}", proc, 20 + i, mid(1_000.0 + 50 * i))
+    return s.run(200_000, meta={"scenario": f"zoo_smp_{mids}mid_{ncpu}cpu"})
+
+
 # name -> (builder, labels)
 SCENARIOS: dict[str, tuple[Callable[[], Trace], dict[str, Any]]] = {
     "armctl-inversion": (lambda: armctl("inversion"), {
@@ -403,4 +447,9 @@ SCENARIOS: dict[str, tuple[Callable[[], Trace], dict[str, Any]]] = {
         "also_ok": ["jitter", "missed_deadline"],
     }),
     "zoo-irq-ok": (lambda: zoo_irq(60), {"expected": []}),
+    "zoo-smp-inversion": (zoo_smp_inversion, {
+        "expected": [{"kind": "priority_inversion", "threads": ["zoo_smp/high", "zoo_smp/low"]}],
+        "also_ok": ["missed_deadline", "jitter"],
+    }),
+    "zoo-smp-ok": (lambda: zoo_smp_inversion(mids=1), {"expected": [], "also_ok": ["missed_deadline"]}),
 }

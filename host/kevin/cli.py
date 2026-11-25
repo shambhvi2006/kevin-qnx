@@ -192,7 +192,7 @@ def cmd_whatif(args: argparse.Namespace) -> int:
     w = whatif(a, args.set)
     bugs = lambda an: sorted({f.kind for f in an.findings if f.severity != "info"})  # noqa: E731
     faithful = bugs(a) == bugs(w.baseline)
-    print("KEVIN what-if: SIMULATION, APPROXIMATE (replays recorded CPU demand on a 1-CPU "
+    print(f"KEVIN what-if: SIMULATION, APPROXIMATE (replays recorded CPU demand on a {a.trace.ncpu}-CPU "
           "strict-priority model)")
     print("changes: " + ", ".join(f"{k}.prio={v}" for k, v in w.changes.items()))
     print(f"replay fidelity: unchanged replay {'reproduces' if faithful else 'does NOT reproduce'} the "
