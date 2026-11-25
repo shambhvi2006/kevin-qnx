@@ -114,3 +114,19 @@ def test_symptom_links_to_root_cause_through_any_occurrence():
     assert sym.metrics["likely_cause"] == "inv"
     assert "likely_cause" not in far.metrics
     assert "occurrence_windows" not in sym.to_dict()
+
+
+def test_check_junit_and_markdown_summary(tmp_path, inv):
+    import xml.etree.ElementTree as ET
+
+    from kevin.check import junit_xml, markdown_summary
+
+    r = check(inv, "high")
+    root = ET.fromstring(junit_xml(r, inv))
+    failed = {tc.get("classname") for tc in root if tc.find("failure") is not None}
+    assert "kevin.priority_inversion" in failed and root.get("failures") == str(len(failed))
+    assert "#" in root.find("testcase/failure").text  # evidence travels with the failure
+    md = markdown_summary(r, inv)
+    assert md.startswith("### KEVIN real-time check: ❌ FAIL") and "Priority inversion" in md
+    ok = check(analyze(armctl(None), CFG), "high")
+    assert ET.fromstring(junit_xml(ok, inv)).get("failures") == "0"

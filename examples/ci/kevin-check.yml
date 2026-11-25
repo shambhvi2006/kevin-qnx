@@ -23,7 +23,8 @@ jobs:
       - name: Check timing budgets
         run: |
           kevin check traces/armctl-fixed/trace.jsonl \
-            --config kevin.example.yaml --fail-on high --json kevin-check.json
+            --config kevin.example.yaml --fail-on high --json kevin-check.json \
+            --junit kevin-junit.xml --summary "$GITHUB_STEP_SUMMARY"
       - name: HTML timeline report
         if: always()
         run: kevin analyze traces/armctl-fixed/trace.jsonl --config kevin.example.yaml --html kevin-report.html -q
@@ -34,3 +35,4 @@ jobs:
           path: |
             kevin-report.html
             kevin-check.json
+            kevin-junit.xml

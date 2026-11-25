@@ -70,6 +70,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     sys.stdout.write(render_check(r, a))
     if args.json:
         _write(args.json, dumps({"passed": r.passed, **analysis_dict(a)}))
+    if args.junit:
+        from .check import junit_xml
+        _write(args.junit, junit_xml(r, a))
+    if args.summary:
+        from .check import markdown_summary
+        with open(args.summary, "a", encoding="utf-8") as fh:  # append: $GITHUB_STEP_SUMMARY is shared
+            fh.write(markdown_summary(r, a))
     return r.exit_code
 
 
@@ -237,6 +244,8 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check", help="CI gate: non-zero exit if findings reach --fail-on")
     c.add_argument("trace")
     c.add_argument("--fail-on", default="high", choices=["info", "low", "medium", "high"])
+    c.add_argument("--junit", help="also write JUnit XML here (CI test dashboards)")
+    c.add_argument("--summary", help="append a Markdown summary here (e.g. $GITHUB_STEP_SUMMARY)")
     common(c)
     c.set_defaults(func=cmd_check)
 
