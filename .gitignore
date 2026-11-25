@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Secrets and licences: never commit
+.env
+.env.*
+*.key
+*.lic
+licenses/
+qnxlicense*
+.qnx/
+
+# QNX SDK (never commit)
+qnx800/
+qnxsdp*/
+
+# Target build output
+target/build/
+
+# Generated reports
+*.html
+!docs/**/*.html
+!host/kevin/report/assets/*.html
+out/
+
+# Raw traces are large: commit only small samples (< 5 MB), never .kev dumps by default
+*.kev
+!traces/**/sample*.kev
+
+# LLM response cache
+.kevin-cache/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,11 @@
+scenario: zoo-inversion
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: priority_inversion
+  threads:
+  - zoo_inv/high
+  - zoo_inv/low
+  - zoo_inv/mid
+also_ok:
+- missed_deadline

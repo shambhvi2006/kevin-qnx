@@ -1,0 +1,9 @@
+scenario: zoo-slow-ipc
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: slow_ipc
+  threads:
+  - slow_server/server
+also_ok:
+- missed_deadline

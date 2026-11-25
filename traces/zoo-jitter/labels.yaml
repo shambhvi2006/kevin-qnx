@@ -1,0 +1,9 @@
+scenario: zoo-jitter
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: jitter
+  threads:
+  - zoo_jitter/rt_task
+also_ok:
+- missed_deadline

@@ -1,0 +1,11 @@
+scenario: armctl-jitter
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: missed_deadline
+  threads:
+  - armctl/control_loop
+  - armctl/diag_burst
+also_ok:
+- jitter
+- missed_deadline

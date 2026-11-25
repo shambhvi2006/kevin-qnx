@@ -1,0 +1,65 @@
+/*
+ * safety_monitor: checks motor limits. Every 50 ms a timer pulse makes it query motor_server's
+ * status with MsgSend(); it also answers "are these limits ok?" requests from motor_server.
+ * Single-threaded on purpose: with `motor_server --bug msg-deadlock` the two servers can end up
+ * SEND-blocked on each other.
+ */
+#include <sys/dispatch.h>
+#include <sys/siginfo.h>
+
+#include "../common/kevin_rt.h"
+
+#define PULSE_TIMER (_PULSE_CODE_MINAVAIL + 3)
+
+struct motor_msg {
+    uint16_t type;
+    int32_t command;
+};
+
+int main(void)
+{
+    name_self("safety_monitor", 45);
+    name_attach_t *att = name_attach(NULL, "safety_monitor", 0);
+    if (att == NULL) {
+        perror("name_attach");
+        return 1;
+    }
+    int self = ConnectAttach(0, 0, att->chid, _NTO_SIDE_CHANNEL, 0);
+    CHECK_NEG(self);
+    struct sigevent ev;
+    SIGEV_PULSE_INIT(&ev, self, 45, PULSE_TIMER, 0);
+    timer_t tid;
+    CHECK_NEG(timer_create(CLOCK_MONOTONIC, &ev, &tid));
+    struct itimerspec its = {.it_value = {0, 50000000}, .it_interval = {0, 50000000}};
+    CHECK_NEG(timer_settime(tid, 0, &its, NULL));
+
+    int motor = -1;
+    union {
+        struct _pulse pulse;
+        struct motor_msg m;
+    } msg;
+    int verdict = 1;
+    for (;;) {
+        int rcvid = MsgReceive(att->chid, &msg, sizeof msg, NULL);
+        if (rcvid == -1) {
+            perror("MsgReceive");
+            return 1;
+        }
+        if (rcvid == 0) {
+            if (msg.pulse.code == PULSE_TIMER) {
+                if (motor == -1) {
+                    motor = name_open("motor_server", 0);
+                }
+                if (motor != -1) {
+                    struct motor_msg q = {.type = 2};
+                    int status = 0;
+                    CHECK_NEG(MsgSend(motor, &q, sizeof q, &status, sizeof status));
+                }
+                burn_us(20);
+            }
+            continue;
+        }
+        burn_us(20);
+        CHECK_NEG(MsgReply(rcvid, EOK, &verdict, sizeof verdict));
+    }
+}

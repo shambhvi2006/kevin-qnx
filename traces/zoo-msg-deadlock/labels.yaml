@@ -1,0 +1,8 @@
+scenario: zoo-msg-deadlock
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: msg_deadlock
+  threads:
+  - srv_a/srv_a_main
+  - srv_b/srv_b_main

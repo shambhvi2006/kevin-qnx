@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">KEVIN</span><span class="tag">Kernel EVent INterpreter</span></div>
+  <div id="summary" class="summary"></div>
+</header>
+<main>
+  <aside id="findings" aria-label="Findings"></aside>
+  <section class="center">
+    <div class="toolbar">
+      <div id="legend" class="legend"></div>
+      <div class="zoom">
+        <span id="viewlabel"></span>
+        <button id="zoomout" title="Zoom out">&minus;</button>
+        <button id="zoomin" title="Zoom in">+</button>
+        <button id="reset" title="Show whole trace">Whole trace</button>
+      </div>
+    </div>
+    <div id="tlwrap" class="tlwrap"><canvas id="tl"></canvas><div id="tip" class="tip" hidden></div></div>
+    <p class="hint">Scroll to zoom, drag to pan, click a finding to jump to it. ▼ marks evidence events.</p>
+    <div id="detail" class="detail"></div>
+    <h2>IPC map</h2>
+    <p class="hint">Edges: message passing (solid) and pulses (dashed) between processes; width = traffic. A message-passing deadlock cycle is drawn in red.</p>
+    <div class="ipc">{{IPC_SVG}}</div>
+    <h2>Per-thread timing</h2>
+    <div id="stats"></div>
+  </section>
+</main>
+<script id="kevin-data" type="application/json">{{DATA}}</script>
+<script>{{JS}}</script>
+</body>
+</html>

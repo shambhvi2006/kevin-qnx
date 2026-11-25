@@ -1,0 +1,14 @@
+scenario: armctl-msg-deadlock
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: msg_deadlock
+  threads:
+  - motor_server/motor_server
+  - safety_monitor/safety_monitor
+- kind: missed_deadline
+  threads:
+  - armctl/control_loop
+also_ok:
+- missed_deadline
+- starvation

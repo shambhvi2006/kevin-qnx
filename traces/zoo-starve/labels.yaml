@@ -1,0 +1,10 @@
+scenario: zoo-starve
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: starvation
+  threads:
+  - zoo_starve/bg_worker
+also_ok:
+- missed_deadline
+- jitter

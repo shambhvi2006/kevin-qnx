@@ -1,0 +1,4 @@
+scenario: armctl-fixed
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected: []

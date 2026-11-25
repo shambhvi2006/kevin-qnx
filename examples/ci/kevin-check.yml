@@ -1,0 +1,36 @@
+# Example GitHub Actions workflow: fail the build if a captured QNX trace has high-severity
+# real-time bugs or blows its timing budgets. Copy to .github/workflows/kevin-check.yml.
+#
+# The trace itself comes from your hardware-in-the-loop job (target/scripts/capture.sh) and is
+# committed or uploaded as an artifact; this job only needs Python, no QNX licence.
+name: kevin-check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  realtime-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install KEVIN
+        run: pip install ./host
+      - name: Check timing budgets
+        run: |
+          kevin check traces/armctl-fixed/trace.jsonl \
+            --config kevin.example.yaml --fail-on high --json kevin-check.json
+      - name: HTML timeline report
+        if: always()
+        run: kevin analyze traces/armctl-fixed/trace.jsonl --config kevin.example.yaml --html kevin-report.html -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kevin-report
+          path: |
+            kevin-report.html
+            kevin-check.json

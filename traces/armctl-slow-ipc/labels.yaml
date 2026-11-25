@@ -1,0 +1,13 @@
+scenario: armctl-slow-ipc
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: slow_ipc
+  threads:
+  - motor_server/motor_server
+- kind: missed_deadline
+  threads:
+  - armctl/control_loop
+also_ok:
+- missed_deadline
+- jitter

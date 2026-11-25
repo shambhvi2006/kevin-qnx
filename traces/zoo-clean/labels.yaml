@@ -1,0 +1,4 @@
+scenario: zoo-clean
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected: []

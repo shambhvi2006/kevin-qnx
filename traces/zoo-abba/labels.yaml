@@ -1,0 +1,8 @@
+scenario: zoo-abba
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: deadlock
+  threads:
+  - zoo_abba/worker_a
+  - zoo_abba/worker_b

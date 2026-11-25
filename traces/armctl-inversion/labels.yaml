@@ -1,0 +1,15 @@
+scenario: armctl-inversion
+synthetic: true
+source: kevin synth (scheduler simulator), not a QNX capture
+expected:
+- kind: priority_inversion
+  threads:
+  - armctl/control_loop
+  - armctl/logger
+  - armctl/telemetry
+- kind: missed_deadline
+  threads:
+  - armctl/control_loop
+also_ok:
+- missed_deadline
+- jitter

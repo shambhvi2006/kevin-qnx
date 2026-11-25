@@ -1,0 +1,34 @@
+# KEVIN thresholds and budgets. Copy to kevin.yaml (auto-loaded from the current directory)
+# or pass --config. Anything left out uses the defaults in host/kevin/config.py.
+
+# --- priority inversion ---
+min_block_us: 500        # ignore blocks shorter than this
+min_inversion_us: 200    # a middle-priority thread must have run at least this long
+high_block_us: 1000      # blocked longer than this -> severity high
+
+# --- deadlocks (lock and message-passing) ---
+min_cycle_ms: 50         # a wait-for cycle must last this long
+
+# --- starvation ---
+max_ready_ms: 50         # READY this long without running -> finding
+
+# --- slow IPC ---
+slow_ipc_us: 2000        # default MsgReceive -> MsgReply budget for every server
+
+# --- period inference for threads without a configured budget ---
+periodic:
+  min_activations: 20
+  max_cv: 0.25
+
+# --- per-thread budgets (match "proc/thread" or the bare thread name) ---
+# A configured budget makes misses severity high and confidence observed.
+threads:
+  control_loop:
+    period_ms: 1.0
+    deadline_ms: 1.0
+    max_latency_ms: 0.5
+
+# --- per-server budgets (process name) ---
+servers:
+  motor_server:
+    max_reply_ms: 0.5

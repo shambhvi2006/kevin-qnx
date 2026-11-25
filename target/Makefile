@@ -1,0 +1,57 @@
+# Build KEVIN's target-side programs with the QNX SDP 8.0 toolchain.
+#   source ~/qnx800/qnxsdp-env.sh && make -C target            (aarch64le, default)
+#   make -C target ARCH=x86_64                                    (x86_64 VM)
+# TODO(verify): qcc -V target names for SDP 8.0 (gcc_ntoaarch64le / gcc_ntox86_64).
+
+ARCH   ?= aarch64le
+ifeq ($(ARCH),x86_64)
+QCC_V  := gcc_ntox86_64
+else
+QCC_V  := gcc_ntoaarch64le
+endif
+
+CC      := qcc
+CFLAGS  := -V$(QCC_V) -std=gnu11 -O2 -Wall -Wextra -Werror -D_QNX_SOURCE
+OUT     := build/$(ARCH)
+
+BINS := $(OUT)/kevin-export $(OUT)/armctl $(OUT)/motor_server $(OUT)/safety_monitor \
+        $(OUT)/zoo_inversion $(OUT)/zoo_inherit_ok $(OUT)/zoo_abba $(OUT)/zoo_msg_deadlock \
+        $(OUT)/zoo_timing
+
+all: $(BINS)
+	cp scripts/capture.sh scripts/live.sh $(OUT)/
+
+$(OUT):
+	mkdir -p $@
+
+$(OUT)/kevin-export: exporter/kevin_export.c | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $< -ltraceparser
+
+$(OUT)/armctl: armctl/armctl.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/motor_server: armctl/motor_server.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/safety_monitor: armctl/safety_monitor.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/zoo_inversion: zoo/inversion.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/zoo_inherit_ok: zoo/inversion.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -DINHERIT -o $@ $<
+
+$(OUT)/zoo_abba: zoo/abba.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/zoo_msg_deadlock: zoo/msg_deadlock.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/zoo_timing: zoo/timing.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+clean:
+	rm -rf build
+
+.PHONY: all clean
