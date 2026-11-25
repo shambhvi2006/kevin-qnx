@@ -54,7 +54,10 @@ def test_cli_whatif_is_labelled_a_simulation(tmp_path, capsys):
     assert main(["synth", "armctl-inversion", "--out", str(tmp_path)]) == 0
     capsys.readouterr()
     tr = str(tmp_path / "armctl-inversion")
-    assert main(["whatif", tr, "--set", "telemetry.prio=8", "--json", str(tmp_path / "w.json")]) == 0
+    assert main(["whatif", tr, "--set", "telemetry.prio=8", "--json", str(tmp_path / "w.json"),
+                 "--html", str(tmp_path / "w.html")]) == 0
+    page = (tmp_path / "w.html").read_text()
+    assert "Simulation, approximate." in page and "Fix verified" not in page
     out = capsys.readouterr().out
     assert "SIMULATION, APPROXIMATE" in out and "PREDICTED TO FIX" in out and "FIX VERIFIED" not in out
     assert main(["whatif", tr, "--set", "nobody.prio=3"]) == 2

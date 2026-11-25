@@ -360,6 +360,7 @@ def replay(a: Analysis, plan: Plan, prios: dict[str, int] | None = None) -> Trac
     for t_us, irq, isr in plan.irqs:
         sim.irq_at(irq, t_us, isr)
     out = sim.run(plan.end_us, meta={**a.trace.meta, "synthetic": True, "whatif": True})
+    out.source = f"{a.trace.source} (replay{', with changes' if prios else ''})"
     # Thread keys were used as simulator names; restore the recorded thread names.
     for key, name in a.trace.names.items():
         if "/" in key:

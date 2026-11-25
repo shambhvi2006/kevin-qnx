@@ -199,6 +199,10 @@ def cmd_whatif(args: argparse.Namespace) -> int:
     if args.json:
         _write(args.json, dumps({"simulation": True, "approximate": True, "changes": w.changes,
                                  "faithful_replay": faithful, "notes": w.notes, **w.result.to_dict()}))
+    if args.html:
+        from .report.diff_html import render_diff_html
+        _write(args.html, render_diff_html(w.baseline, w.after, w.result, simulation={
+            "changes": w.changes, "faithful": faithful, "notes": w.notes}))
     return 0
 
 
@@ -262,6 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("trace")
     w.add_argument("--set", action="append", required=True, metavar="THREAD.prio=N",
                    help="e.g. --set telemetry.prio=12 (repeatable)")
+    w.add_argument("--html", help="write an HTML what-if report here")
     common(w)
     w.set_defaults(func=cmd_whatif)
 
