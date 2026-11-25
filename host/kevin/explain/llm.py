@@ -137,6 +137,23 @@ class Cache:
 
 # ---- Anthropic provider ------------------------------------------------------------------------
 
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def create_message(client: Any, **kwargs: Any) -> Any:
+    """messages.create with the server-side refusal fallback; works on older SDKs too.
+
+    Newer SDKs take ``betas`` / ``fallbacks`` on ``client.beta.messages``. An SDK that predates them
+    raises TypeError on the unknown keyword: retry on ``client.messages`` and pass parameters it may not
+    know (``output_config``) through ``extra_body``, which every SDK version forwards as-is.
+    """
+    try:
+        return client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **kwargs)
+    except TypeError:
+        extra = {k: kwargs.pop(k) for k in ("output_config",) if k in kwargs}
+        return client.messages.create(**kwargs, **({"extra_body": extra} if extra else {}))
+
+
 class AnthropicProvider:
     """Claude via the official SDK. Needs ``pip install -e '.[llm]'`` and ANTHROPIC_API_KEY."""
 
@@ -153,16 +170,14 @@ class AnthropicProvider:
     def complete(self, system: str, user: str) -> str:
         a = self._anthropic
         try:
-            resp = self.client.beta.messages.create(
+            resp = create_message(
+                self.client,
                 model=self.model,
                 max_tokens=self.max_tokens,
                 system=system,
                 messages=[{"role": "user", "content": user}],
                 # Explaining a proved finding is a short, well-specified task: keep reasoning cheap.
                 output_config={"effort": "low"},
-                # On a safety decline the API retries on a fallback model inside the same call.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
             )
         except a.APIStatusError as exc:
             raise LLMError(f"Anthropic API error {exc.status_code}: {exc.message}") from exc

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..analysis import Analysis
+from ..explain.llm import create_message
 from ..explain.validate import validate
 from ..findings import Finding
 
@@ -193,8 +194,7 @@ class AnthropicClient:
         self._c = anthropic.Anthropic(timeout=120.0, max_retries=2)
 
     def create(self, **kwargs: Any) -> Any:
-        return self._c.beta.messages.create(
-            betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs)
+        return create_message(self._c, **kwargs)
 
 
 @dataclass

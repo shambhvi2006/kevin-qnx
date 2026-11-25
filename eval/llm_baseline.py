@@ -108,15 +108,16 @@ def build_prompt(trace: Trace, lines: list[str]) -> str:
 def call_llm(prompt: str) -> dict[str, Any]:
     import anthropic  # optional dependency: pip install -e "host[llm]"
 
+    from kevin.explain.llm import create_message
+
     client = anthropic.Anthropic()
-    resp = client.beta.messages.create(
+    resp = create_message(
+        client,
         model=MODEL,
         max_tokens=16000,
         system=SYSTEM,
         messages=[{"role": "user", "content": prompt}],
         output_config={"effort": "high", "format": {"type": "json_schema", "schema": SCHEMA}},
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
     )
     usage = {"input_tokens": resp.usage.input_tokens, "output_tokens": resp.usage.output_tokens}
     if resp.stop_reason in ("refusal", "max_tokens"):

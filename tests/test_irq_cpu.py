@@ -30,7 +30,7 @@ def test_irq_budget_from_config_and_symptoms_link_to_root_cause():
     a = analyze(zoo_irq(), cfg())
     assert a.findings[0].kind == "irq_latency"  # root cause ranks above its jitter/deadline symptoms
     sym = [f for f in a.findings if f.kind in ("jitter", "missed_deadline")]
-    assert sym  # symptoms exist; linking needs overlapping worst windows (see correlate())
+    assert sym and all("likely_cause" in f.metrics for f in sym)
     q = a.irqs[0]
     assert q["irq"] == 9 and q["ist"] == "zoo_irq/irq_handler" and sum(q["hist"]) > 0
 

@@ -158,3 +158,29 @@ def test_cli_offline_flag_controls_provider(tmp_path, monkeypatch):
     assert created == []
     assert main(["analyze", trace, "-q"]) == 0  # online path tried, fell back to templates
     assert created == [1]
+
+
+def test_create_message_works_on_old_and_new_sdks():
+    from types import SimpleNamespace as NS
+
+    from kevin.explain.llm import FALLBACK_BETA, create_message
+
+    calls = []
+
+    class NewSDK:
+        beta = NS(messages=NS(create=lambda **kw: calls.append(("beta", kw)) or "ok"))
+
+    assert create_message(NewSDK(), model="m", output_config={"effort": "low"}) == "ok"
+    assert calls[-1][1]["betas"] == [FALLBACK_BETA] and calls[-1][1]["fallbacks"] == "default"
+
+    def too_old(**kw):
+        raise TypeError("create() got an unexpected keyword argument 'fallbacks'")
+
+    class OldSDK:
+        beta = NS(messages=NS(create=too_old))
+        messages = NS(create=lambda **kw: calls.append(("plain", kw)) or "ok-old")
+
+    assert create_message(OldSDK(), model="m", output_config={"effort": "low"}) == "ok-old"
+    kind, kw = calls[-1]
+    assert kind == "plain" and kw["extra_body"] == {"output_config": {"effort": "low"}}
+    assert "fallbacks" not in kw and "output_config" not in kw
