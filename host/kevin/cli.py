@@ -213,6 +213,17 @@ def cmd_whatif(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_demo(args: argparse.Namespace) -> int:
+    from .demo import run_demo
+
+    index = run_demo(Path(args.out), args.config)
+    print(f"KEVIN demo written to {index.parent}/ -- open {index}")
+    if args.open:
+        import webbrowser
+        webbrowser.open(index.resolve().as_uri())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kevin", description="KEVIN: finds real-time bugs in QNX kernel traces.")
     p.add_argument("--version", action="version", version=f"kevin {__version__}")
@@ -278,6 +289,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--html", help="write an HTML what-if report here")
     common(w)
     w.set_defaults(func=cmd_whatif)
+
+    dm = sub.add_parser("demo", help="generate the demo traces and every report, with an index page")
+    dm.add_argument("--out", default="out/demo")
+    dm.add_argument("--config", "-c", help="kevin.yaml (default: built-in demo budgets)")
+    dm.add_argument("--open", action="store_true", help="open the index page in a browser")
+    dm.set_defaults(func=cmd_demo)
 
     s = sub.add_parser("synth", help="generate synthetic demo/eval traces (no QNX needed)")
     s.add_argument("scenario", nargs="*", help="scenario names (default: all)")
