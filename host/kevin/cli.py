@@ -177,6 +177,31 @@ def cmd_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_whatif(args: argparse.Namespace) -> int:
+    from .sim import whatif
+
+    cfg = _cfg(args)
+    a = _run(args.trace, argparse.Namespace(offline=True), cfg)
+    w = whatif(a, args.set)
+    bugs = lambda an: sorted({f.kind for f in an.findings if f.severity != "info"})  # noqa: E731
+    faithful = bugs(a) == bugs(w.baseline)
+    print("KEVIN what-if: SIMULATION, APPROXIMATE (replays recorded CPU demand on a 1-CPU "
+          "strict-priority model)")
+    print("changes: " + ", ".join(f"{k}.prio={v}" for k, v in w.changes.items()))
+    print(f"replay fidelity: unchanged replay {'reproduces' if faithful else 'does NOT reproduce'} the "
+          f"recorded findings (recorded: {', '.join(bugs(a)) or 'none'}; replay: "
+          f"{', '.join(bugs(w.baseline)) or 'none'})")
+    for n in w.notes:
+        print(f"note: {n}")
+    print()
+    text = render_diff(w.result, color=sys.stdout.isatty() and not args.no_color, simulated=True)
+    sys.stdout.write(text)
+    if args.json:
+        _write(args.json, dumps({"simulation": True, "approximate": True, "changes": w.changes,
+                                 "faithful_replay": faithful, "notes": w.notes, **w.result.to_dict()}))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kevin", description="KEVIN: finds real-time bugs in QNX kernel traces.")
     p.add_argument("--version", action="version", version=f"kevin {__version__}")
@@ -232,6 +257,13 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--verbose", "-v", action="store_true", help="print the tool calls made")
     common(q)
     q.set_defaults(func=cmd_ask)
+
+    w = sub.add_parser("whatif", help="simulate priority changes (approximate) and predict findings")
+    w.add_argument("trace")
+    w.add_argument("--set", action="append", required=True, metavar="THREAD.prio=N",
+                   help="e.g. --set telemetry.prio=12 (repeatable)")
+    common(w)
+    w.set_defaults(func=cmd_whatif)
 
     s = sub.add_parser("synth", help="generate synthetic demo/eval traces (no QNX needed)")
     s.add_argument("scenario", nargs="*", help="scenario names (default: all)")

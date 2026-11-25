@@ -169,8 +169,8 @@ class Sim:
         self._irq_pending: dict[int, int] = {}
 
     # -- setup -------------------------------------------------------------
-    def thread(self, name: str, proc: str, prio: int, prog: Program) -> None:
-        key = self.b.thread(name, prio, proc=proc)
+    def thread(self, name: str, proc: str, prio: int, prog: Program, tid: int | None = None) -> None:
+        key = self.b.thread(name, prio, proc=proc, tid=tid)
         pid, tid = (int(x) for x in key.split("/"))
         th = _Thread(name, proc, pid, tid, prio, prog(self.k))
         self.threads.append(th)
@@ -193,6 +193,14 @@ class Sim:
         """A periodic hardware interrupt: INT_ENTR/INT_EXIT around a short ISR that steals ``isr_us``
         from whatever is running, then wakes the IST thread waiting in InterruptWait."""
         self._push(int(offset_us * 1000), "irq", irq, int(isr_us * 1000), int(period_us * 1000))
+
+    def pulse_at(self, chan: str, t_us: float, code: int = 2) -> None:
+        """One external (kernel/timer) pulse at an absolute time: used by the what-if replay."""
+        self._push(int(t_us * 1000), "pulse", chan, code, 0)
+
+    def irq_at(self, irq: int, t_us: float, isr_us: float) -> None:
+        """One hardware interrupt at an absolute time: used by the what-if replay."""
+        self._push(int(t_us * 1000), "irq", irq, int(isr_us * 1000), 0)
 
     # -- helpers -----------------------------------------------------------
     def _push(self, t: int, kind: str, obj: Any, code: int = 0, period: int = 0) -> None:

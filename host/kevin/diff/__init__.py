@@ -69,11 +69,12 @@ def diff(before: Analysis, after: Analysis) -> DiffResult:
     return res
 
 
-def render_diff(d: DiffResult, color: bool = False) -> str:
+def render_diff(d: DiffResult, color: bool = False, simulated: bool = False) -> str:
     def c(text: str, code: str) -> str:
         return f"\x1b[{code}m{text}\x1b[0m" if color else text
 
-    out = [c("KEVIN diff", "1;35"), ""]
+    out = [c("KEVIN what-if (predicted: baseline replay -> replay with changes)" if simulated
+             else "KEVIN diff", "1;35"), ""]
     out.append(c(f"Resolved ({len(d.resolved)})", "32;1"))
     for f in d.resolved:
         out.append(f"  ✓ [{f.severity}] {f.title}")
@@ -100,7 +101,12 @@ def render_diff(d: DiffResult, color: bool = False) -> str:
             for p in parts:
                 out.append(f"      {p}")
     out.append("")
-    verdict = ("FIX VERIFIED: findings resolved, nothing new" if d.improved
-               else "No improvement proven" if not d.resolved else "Resolved some, but new findings appeared")
+    if simulated:
+        verdict = ("PREDICTED TO FIX (simulation; re-capture on the target to verify)" if d.improved
+                   else "No improvement predicted" if not d.resolved
+                   else "Predicted: resolves some, but new findings appear")
+    else:
+        verdict = ("FIX VERIFIED: findings resolved, nothing new" if d.improved
+                   else "No improvement proven" if not d.resolved else "Resolved some, but new findings appeared")
     out.append(c(verdict, "32;1" if d.improved else "33;1"))
     return "\n".join(out) + "\n"
