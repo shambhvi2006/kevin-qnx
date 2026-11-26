@@ -41,3 +41,8 @@ out/
 .DS_Store
 .vscode/
 .idea/
+
+# QNX target image built by target/vm/qnx.sh image (large disk files)
+target/vm/image/
+# Real captures: commit trace.jsonl only if < 5 MB
+traces/real/**/trace.kev

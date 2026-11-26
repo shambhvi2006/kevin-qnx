@@ -10,6 +10,7 @@ fix, and prove the fix worked.
 
 * A Mac or Linux host with Python 3.11+
 * A QNX 8.0 target (QEMU VM or Raspberry Pi) with SSH, and the QNX SDP 8.0 to build (steps 1–3).
+  On a Mac, [setup-qnx-mac.md](setup-qnx-mac.md) sets up both with `target/vm/qnx.sh`.
   No target yet? Skip to step 4: the repo ships traces for the same scenarios.
 
 ## 1. Build the target programs

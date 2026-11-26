@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# KEVIN's QNX 8.0 environment on a Mac (Apple Silicon): build in an x86_64 Linux container, boot the
+# target in native ARM QEMU. See docs/setup-qnx-mac.md.
+#
+#   target/vm/qnx.sh doctor                 check prerequisites (SDP, licence, tools)
+#   target/vm/qnx.sh up                     start colima, build the image, start the container
+#   target/vm/qnx.sh shell                  interactive shell in the container, SDP env sourced
+#   target/vm/qnx.sh exec <cmd...>          run a command in the container, SDP env sourced
+#   target/vm/qnx.sh build [ARCH]           make -C target (default aarch64le)
+#   target/vm/qnx.sh image                  mkqnximage: a QEMU aarch64le target image
+#   target/vm/qnx.sh qemu-args              show how mkqnximage itself would launch QEMU
+#   target/vm/qnx.sh run                    boot the image in QEMU on the Mac (serial console)
+#   target/vm/qnx.sh ssh [cmd...]           ssh root@target (127.0.0.1:2222 forwarded)
+#   target/vm/qnx.sh ssh-key                install your ssh key on the target (asks password once)
+#   target/vm/qnx.sh deploy [ARCH]          copy target/build/<ARCH>/* to /data/kevin on the target
+#   target/vm/qnx.sh capture <scenario> [s] run capture.sh on the target, fetch traces/real/<scenario>/
+#   target/vm/qnx.sh down                   stop the container and colima
+#
+# Env: QNX_SDP (default ~/qnx800), KEVIN_QNX_IMAGE (default target/vm/image), KEVIN_SSH_PORT (2222),
+#      KEVIN_ACCEL (hvf|tcg, default hvf), KEVIN_SMP (4), KEVIN_MEM (2048).
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+VM="$ROOT/target/vm"
+SDP=${QNX_SDP:-$HOME/qnx800}
+IMG=${KEVIN_QNX_IMAGE:-$VM/image}
+CTR=kevin-qnx
+TAG=kevin-qnx:sdp800
+PORT=${KEVIN_SSH_PORT:-2222}
+ACCEL=${KEVIN_ACCEL:-hvf}
+SMP=${KEVIN_SMP:-4}
+MEM=${KEVIN_MEM:-2048}
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+
+say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+ok() { printf '  [ok]   %s\n' "$*"; }
+bad() { printf '  [todo] %s\n' "$*"; MISSING=1; }
+
+in_ctr() {
+    docker inspect -f '{{.State.Running}}' "$CTR" 2>/dev/null | grep -q true \
+        || die "container $CTR is not running: run 'target/vm/qnx.sh up' first"
+    local tty=()
+    [ -t 0 ] && [ -t 1 ] && tty=(-it)
+    docker exec "${tty[@]}" -w "$ROOT" "$CTR" bash -c \
+        "source '$SDP/qnxsdp-env.sh' >/dev/null && $*"
+}
+
+cmd_doctor() {
+    MISSING=0
+    say "Host"
+    [ "$(uname -s)" = Darwin ] && ok "macOS $(sw_vers -productVersion) on $(uname -m)" || ok "$(uname -sm)"
+    for t in colima docker qemu-system-aarch64; do
+        command -v "$t" >/dev/null && ok "$t" || bad "$t missing: brew install colima lima docker qemu"
+    done
+    say "QNX SDP 8.0 (installed with QNX Software Center, see docs/setup-qnx-mac.md)"
+    [ -f "$SDP/qnxsdp-env.sh" ] && ok "SDP at $SDP" || bad "no $SDP/qnxsdp-env.sh: install SDP 8.0 with QSC"
+    [ -d "$SDP/host/linux/x86_64" ] && ok "Linux host tools" \
+        || bad "no $SDP/host/linux/x86_64: in QSC install 'QNX SDP Host Tools (Linux 64-bit)'"
+    [ -d "$SDP/target/qnx/aarch64le" ] && ok "aarch64le target files" || bad "no $SDP/target/qnx/aarch64le"
+    # TODO(verify): where QSC on macOS keeps the activated licence (assumed under ~/.qnx).
+    if [ -d "$HOME/.qnx" ] && find "$HOME/.qnx" -iname '*licen*' 2>/dev/null | grep -q .; then
+        ok "licence files under ~/.qnx"
+    else
+        bad "no licence under ~/.qnx: activate your licence in QSC (License page)"
+    fi
+    say "Container / image"
+    if command -v colima >/dev/null && colima status >/dev/null 2>&1; then ok "colima running"; else bad "colima not running: qnx.sh up"; fi
+    if command -v docker >/dev/null && docker inspect "$CTR" >/dev/null 2>&1; then ok "container $CTR"; else bad "no container: qnx.sh up"; fi
+    if ls "$IMG"/output/*ifs* >/dev/null 2>&1; then ok "target image in $IMG/output"; else bad "no target image: qnx.sh image"; fi
+    [ "$MISSING" = 0 ] && say "All set." || say "Some steps left (see [todo] above)."
+}
+
+cmd_up() {
+    command -v colima >/dev/null || die "brew install colima lima docker qemu"
+    if ! colima status >/dev/null 2>&1; then
+        say "Starting colima (Apple Virtualization + Rosetta for x86_64 containers)"
+        colima start --vm-type vz --vz-rosetta --cpu 6 --memory 8 --disk 60 \
+            --mount-type virtiofs --mount "$HOME:w"
+    fi
+    if ! docker image inspect "$TAG" >/dev/null 2>&1; then
+        say "Building $TAG (x86_64 Ubuntu 22.04)"
+        docker build --platform linux/amd64 -t "$TAG" \
+            --build-arg USER_NAME="$(id -un)" --build-arg USER_ID="$(id -u)" \
+            --build-arg GROUP_ID="$(id -g)" --build-arg HOME_DIR="$HOME" "$VM"
+    fi
+    if ! docker inspect "$CTR" >/dev/null 2>&1; then
+        say "Creating container $CTR (your home mounted at the same path)"
+        docker create --name "$CTR" --platform linux/amd64 --hostname kevin-qnx \
+            -v "$HOME:$HOME" -e HOME="$HOME" -w "$ROOT" "$TAG" >/dev/null
+    fi
+    docker start "$CTR" >/dev/null
+    say "Container $CTR is running"
+    if [ -f "$SDP/qnxsdp-env.sh" ]; then
+        in_ctr 'echo "QNX_HOST=$QNX_HOST"; qcc -V 2>&1 | head -5 || true'
+    else
+        echo "SDP not installed yet at $SDP: install it with QNX Software Center, then run 'qnx.sh doctor'."
+    fi
+}
+
+cmd_build() {
+    local arch=${1:-aarch64le}
+    in_ctr "make -C target ARCH=$arch"
+    ls -l "$ROOT/target/build/$arch"
+}
+
+cmd_image() {
+    mkdir -p "$IMG"
+    say "mkqnximage --type=qemu --arch=aarch64le in $IMG (first build takes a while)"
+    # Options per the QNX 8.0 Utilities Reference (mkqnximage). --build forces a (re)build.
+    in_ctr "cd '$IMG' && mkqnximage --type=qemu --arch=aarch64le --hostname=kevin-qnx --build"
+    ls -l "$IMG/output"
+}
+
+cmd_qemu_args() {
+    # mkqnximage --run is for Linux hosts (KVM, bridged networking). Show its QEMU invocation so the
+    # Mac launcher below can be kept in line with it.
+    in_ctr 'f=$(command -v mkqnximage); echo "# $f"; file "$f"; grep -rn "qemu-system" "$f" "$(dirname "$f")/../lib/mkqnximage" 2>/dev/null | head -40' || true
+    ls -la "$IMG/output" 2>/dev/null || true
+}
+
+cmd_run() {
+    command -v qemu-system-aarch64 >/dev/null || die "brew install qemu"
+    local out="$IMG/output" ifs disk
+    # TODO(verify): file names mkqnximage writes for --type=qemu --arch=aarch64le, and the machine /
+    # devices its QNX virt startup expects (compare with 'qnx.sh qemu-args').
+    ifs=$(ls "$out"/ifs*.bin "$out"/*ifs* 2>/dev/null | head -1 || true)
+    disk=$(ls "$out"/disk-qemu* "$out"/*.img "$out"/disk* 2>/dev/null | grep -v '\.vmdk$' | head -1 || true)
+    [ -n "$ifs" ] || die "no IFS in $out: run 'qnx.sh image' first"
+    local cpu=(-cpu host -accel hvf)
+    [ "$ACCEL" = tcg ] && cpu=(-cpu cortex-a57 -accel tcg,thread=multi)
+    local args=(-machine virt,gic-version=3 "${cpu[@]}" -smp "$SMP" -m "$MEM" -nographic
+                -kernel "$ifs"
+                -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$PORT-:22"
+                -device virtio-net-device,netdev=net0
+                -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-device,rng=rng0)
+    if [ -n "$disk" ]; then
+        args+=(-drive "file=$disk,if=none,id=hd0,format=raw" -device virtio-blk-device,drive=hd0)
+    fi
+    say "Booting QNX (Ctrl-A x quits; ssh: target/vm/qnx.sh ssh, port $PORT)"
+    echo "qemu-system-aarch64 ${args[*]}"
+    exec qemu-system-aarch64 "${args[@]}"
+}
+
+cmd_ssh() { ssh "${SSH_OPTS[@]}" -p "$PORT" root@127.0.0.1 "$@"; }
+
+cmd_ssh_key() {
+    local key="$HOME/.ssh/id_ed25519"
+    [ -f "$key.pub" ] || ssh-keygen -t ed25519 -N '' -f "$key"
+    say "Installing $key.pub for root on the target (mkqnximage images: root's password is 'root')"
+    ssh "${SSH_OPTS[@]}" -p "$PORT" root@127.0.0.1 \
+        'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' \
+        < "$key.pub"
+}
+
+cmd_deploy() {
+    local arch=${1:-aarch64le} dir="$ROOT/target/build/${1:-aarch64le}"
+    [ -d "$dir" ] || die "no $dir: run 'qnx.sh build $arch' first"
+    cmd_ssh 'mkdir -p /data/kevin'
+    scp "${SSH_OPTS[@]}" -P "$PORT" "$dir"/* root@127.0.0.1:/data/kevin/
+    cmd_ssh 'chmod +x /data/kevin/*; ls -l /data/kevin'
+}
+
+cmd_capture() {
+    local scen=${1:?usage: qnx.sh capture <scenario> [seconds]} secs=${2:-3}
+    local dest="$ROOT/traces/real/$scen"
+    mkdir -p "$dest"
+    cmd_ssh "cd /data/kevin && ./capture.sh $scen $secs"
+    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:/data/kevin/$scen.jsonl" "$dest/trace.jsonl"
+    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:/data/kevin/$scen.txt" "$dest/trace.txt" 2>/dev/null || true
+    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:/data/kevin/$scen.kev" "$dest/trace.kev" 2>/dev/null || true
+    ls -l "$dest"
+    echo "Next: kevin analyze $dest/trace.jsonl -c kevin.example.yaml"
+}
+
+cmd_down() {
+    docker stop "$CTR" >/dev/null 2>&1 || true
+    colima stop || true
+}
+
+sub=${1:-help}
+shift || true
+case "$sub" in
+    doctor) cmd_doctor ;;
+    up) cmd_up ;;
+    shell) in_ctr 'exec bash' ;;
+    exec) [ $# -gt 0 ] || die "usage: qnx.sh exec <cmd...>"; in_ctr "$*" ;;
+    build) cmd_build "$@" ;;
+    image) cmd_image ;;
+    qemu-args) cmd_qemu_args ;;
+    run) cmd_run ;;
+    ssh) cmd_ssh "$@" ;;
+    ssh-key) cmd_ssh_key ;;
+    deploy) cmd_deploy "$@" ;;
+    capture) cmd_capture "$@" ;;
+    down) cmd_down ;;
+    *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

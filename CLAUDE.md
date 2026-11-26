@@ -256,6 +256,7 @@ scp root@<target>:/tmp/kevin/armctl-inversion.* traces/armctl-inversion/
 - [ ] Kernel-call arg word offsets: `MsgSendv` coid, `MsgReceivev` exit (rcvid + client pid/tid), `MsgReplyv` rcvid, `ConnectAttach` pid/chid + coid on exit, `Sync*` sync address, and how to decode `sync->__owner` into `pid/tid` (exporter emits `owner_raw` for now; the host wants `owner`).
 - [ ] PROCCREATE_NAME / thread-name event layouts; whether thread names set by `pthread_setname_np` appear in the trace.
 - [ ] On SMP, is the `cpu` of a `THRUNNING` event the CPU the thread runs on? (The lost-event rules in `model/timeline.py` assume so.) Does tracelogger filtering (by pid/class) hide threads that preempt traced ones? (That would show up as "unknown" gaps.)
+- [ ] Mac setup (`target/vm/qnx.sh`, docs/setup-qnx-mac.md): file names `mkqnximage --type=qemu --arch=aarch64le` writes, the QEMU machine/devices its virt startup expects, whether it boots under HVF (`-cpu host`) or needs TCG, where QSC on macOS stores the activated licence, and whether the image ships `tracelogger`.
 - [ ] `tracelogger` flags used by `capture.sh` (`-w -s <secs> -f <file>`), `qcc -V` target names in the Makefile, traceprinter 8.0 text layout (fallback parser).
 
 ## 15. Demo script (3 min)
