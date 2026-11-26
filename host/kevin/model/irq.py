@@ -4,12 +4,15 @@ For each INT_ENTR/INT_EXIT pair we measure the ISR, then find the interrupt-serv
 thread whose INTR (InterruptWait) interval ends inside [entry, exit + ``match_us``]. That link is
 made by timing, not observed, so every IST measurement is ``confidence: inferred``.
 
-TODO(verify): QNX 8.0 INT_ENTR/INT_EXIT args (irq / vector number) as emitted by kevin_export.c.
+QNX 8.0 has no ISRs, so its traces carry no INT_ENTR/INT_EXIT: each interrupt is one INT_DELIVER
+event (word 0 = interrupt number, checked on real captures: 27 = the ARM generic timer, handled by
+procnto's clock_cpu_N threads). An INT_DELIVER is both entry and exit (ISR time 0); latency is
+delivery -> IST running. Older-style INT_ENTR/INT_EXIT pairs (synthetic traces) still work.
 """
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any
@@ -50,7 +53,8 @@ class IrqSample:
 
 
 def _irq_of(args: dict[str, Any]) -> int:
-    v = args.get("irq", args.get("vector", -1))
+    raw = args.get("raw")
+    v = args.get("irq", args.get("vector", raw[0] if isinstance(raw, list) and raw else -1))
     try:
         return int(v, 0) if isinstance(v, str) else int(v)
     except (TypeError, ValueError):
@@ -74,7 +78,9 @@ def build_irq(trace: Trace, tl: Timeline, match_us: int = 200) -> list[IrqSample
         if e.cls != "INT":
             continue
         irq = _irq_of(e.args)
-        if e.ev.startswith("INT_ENT"):
+        if e.ev == "INT_DELIVER":
+            out.append(IrqSample(irq, e.cpu, e.t_ns, e.idx, t_exit=e.t_ns, idx_exit=e.idx))
+        elif e.ev.startswith("INT_ENT"):
             s = IrqSample(irq, e.cpu, e.t_ns, e.idx)
             open_[(e.cpu, irq)] = s
             out.append(s)
@@ -82,37 +88,68 @@ def build_irq(trace: Trace, tl: Timeline, match_us: int = 200) -> list[IrqSample
             s = open_.pop((e.cpu, irq), None)
             if s is not None:
                 s.t_exit, s.idx_exit = e.t_ns, e.idx
+    # Which interrupt does each IST serve? Timing alone is ambiguous on a real system (the timer,
+    # IPIs and device interrupts land within the same few hundred us), so first learn it: a thread
+    # serves IRQ n if most of its INTR exits follow an IRQ n delivery. A shared interrupt can have
+    # several ISTs (on the real target devb-virtio's and zoo_irq's both serve IRQ 79).
+    window = match_us * 1000
+    exits_of: Counter[str] = Counter(th for _, th, _ in ends)
+    # credit each INTR exit to the most recent delivery before it (within the window)
+    pair: Counter[tuple[str, int]] = Counter()
+    dels = sorted((s.t_exit, s.irq) for s in out if s.t_exit is not None)
+    dts = [d[0] for d in dels]
+    for t_end, th, _ in ends:
+        k = bisect_right(dts, t_end) - 1
+        if k >= 0 and t_end - dts[k] <= window:
+            pair[(th, dels[k][1])] += 1
+    serves: dict[int, set[str]] = {}
+    best: dict[str, tuple[int, int]] = {}
+    for (th, irq), n in pair.items():
+        if n > best.get(th, (0, -1))[0]:
+            best[th] = (n, irq)
+    for th, (n, irq) in best.items():
+        if n >= 3 and n * 2 >= exits_of[th]:
+            serves.setdefault(irq, set()).add(th)
+
+    extra: list[IrqSample] = []
     for s in out:
         if s.t_exit is None:
             continue
+        mine = serves.get(s.irq, set())
         j = bisect_left(keys, s.t_enter)
-        while j < len(ends) and ends[j][0] <= s.t_exit + match_us * 1000:
+        first, woken = True, set()
+        while j < len(ends) and ends[j][0] <= s.t_exit + window:
             _, th, i = ends[j]
-            if (th, i) not in used:
-                used.add((th, i))
-                ivs = tl.intervals[th]
-                s.ist, s.t_ready, s.idx_ready = th, ivs[i + 1].t0, ivs[i + 1].idx
-                run = None
-                for iv in ivs[i + 1:]:
-                    if iv.state == "UNKNOWN":
-                        break  # events were lost before it ran: no latency claim
-                    if iv.state == "RUNNING":
-                        run = iv
-                        break
-                if run is not None:
-                    s.t_run, s.idx_run = run.t0, run.idx
-                break
             j += 1
-    return out
+            if th not in mine or th in woken or (th, i) in used:
+                continue
+            used.add((th, i))
+            woken.add(th)
+            tgt = s if first else IrqSample(s.irq, s.cpu, s.t_enter, s.idx_enter, s.t_exit, s.idx_exit)
+            if not first:
+                extra.append(tgt)
+            first = False
+            ivs = tl.intervals[th]
+            tgt.ist, tgt.t_ready, tgt.idx_ready = th, ivs[i + 1].t0, ivs[i + 1].idx
+            for iv in ivs[i + 1:]:
+                if iv.state == "UNKNOWN":
+                    break  # events were lost before it ran: no latency claim
+                if iv.state == "RUNNING":
+                    tgt.t_run, tgt.idx_run = iv.t0, iv.idx
+                    break
+    return sorted(out + extra, key=lambda s: (s.t_enter, s.ist or ""))
 
 
 def irq_stats(samples: list[IrqSample], label: Any = str) -> list[dict[str, Any]]:
     """Per-IRQ summary: count, ISR time, IST thread, entry->IST-running latency and a histogram."""
-    by: dict[int, list[IrqSample]] = {}
+    # one row per (IRQ, handler thread): a shared interrupt has several ISTs
+    by: dict[tuple[int, str], list[IrqSample]] = {}
     for s in samples:
-        by.setdefault(s.irq, []).append(s)
+        by.setdefault((s.irq, s.ist or ""), []).append(s)
+    for k in [k for k in by if k[1] == "" and any(o[0] == k[0] and o[1] for o in by)]:
+        by[next(o for o in by if o[0] == k[0] and o[1])].extend(by.pop(k))  # unmatched: first IST
     out = []
-    for irq, ss in sorted(by.items()):
+    for (irq, _), ss in sorted(by.items()):
         isr = [s.isr_ns for s in ss if s.isr_ns is not None]
         lat = [s.latency_ns for s in ss if s.latency_ns is not None]
         ists = Counter(s.ist for s in ss if s.ist)

@@ -16,7 +16,7 @@ OUT     := build/$(ARCH)
 
 BINS := $(OUT)/kevin-export $(OUT)/armctl $(OUT)/motor_server $(OUT)/safety_monitor \
         $(OUT)/zoo_inversion $(OUT)/zoo_inherit_ok $(OUT)/zoo_abba $(OUT)/zoo_msg_deadlock \
-        $(OUT)/zoo_timing
+        $(OUT)/zoo_timing $(OUT)/zoo_irq $(OUT)/zoo_irq_ok
 
 all: $(BINS)
 	cp scripts/capture.sh scripts/live.sh $(OUT)/
@@ -50,6 +50,12 @@ $(OUT)/zoo_msg_deadlock: zoo/msg_deadlock.c common/kevin_rt.h | $(OUT)
 
 $(OUT)/zoo_timing: zoo/timing.c common/kevin_rt.h | $(OUT)
 	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/zoo_irq: zoo/irq.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/zoo_irq_ok: zoo/irq.c common/kevin_rt.h | $(OUT)
+	$(CC) $(CFLAGS) -DIRQ_OK -o $@ $<
 
 clean:
 	rm -rf build

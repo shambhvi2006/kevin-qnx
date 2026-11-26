@@ -189,3 +189,50 @@ def test_real_captures_load_from_jsonl_gz(tmp_path):
         write_jsonl(tr, fh)
     back = load_trace(tmp_path)  # a directory finds trace.jsonl.gz
     assert len(back.events) == len(tr.events) and back.names == tr.names
+
+
+# -- interrupts (QNX 8.0: INT_DELIVER only, ISTs matched per IRQ) -----------------------------
+
+def _ist_trace(dsp_prio: int) -> TraceBuilder:
+    """IRQ 79 shared by a top-priority driver IST and our IST (prio 40); a timer IRQ 27 with its
+    own IST lands in the same window, as on the real target."""
+    b = builder()
+    b.thread("drv_ist", 254, proc="devb")
+    b.thread("clock", 254, proc="procnto")
+    b.thread("irq_handler", 40)
+    b.thread("dsp", dsp_prio)
+    for th in ("drv_ist", "clock", "irq_handler"):
+        b.block(th, "INTR", 0)
+    b.block("dsp", "NANOSLEEP", 0)
+    for k in range(10):
+        t = 1000 + k * 1000
+        b.emit(t, "clock", "INT", "INT_DELIVER", raw=["0x1b", "0x0"])
+        b.ready("clock", t + 1)
+        b.emit(t + 5, "drv_ist", "INT", "INT_DELIVER", raw=["0x4f", "0x0"])
+        b.ready("drv_ist", t + 6)
+        b.ready("irq_handler", t + 6)
+        b.run("clock", t + 8)
+        b.block("clock", "INTR", t + 10)
+        b.run("drv_ist", t + 10)
+        b.block("drv_ist", "INTR", t + 20)
+        if k == 5:  # the dsp burst: our IST waits 700 us
+            b.run("dsp", t + 20)
+            b.block("dsp", "NANOSLEEP", t + 720)
+            b.run("irq_handler", t + 720)
+            b.block("irq_handler", "INTR", t + 730)
+        else:
+            b.run("irq_handler", t + 20)
+            b.block("irq_handler", "INTR", t + 30)
+    return b
+
+
+def test_int_deliver_matches_each_shared_ist_to_its_own_irq():
+    m = model_of(_ist_trace(50).build(end_us=12_000))
+    by = {(s.irq, m.label(s.ist)) for s in m.irq if s.ist}
+    assert by == {(27, "procnto/clock"), (79, "devb/drv_ist"), (79, "app/irq_handler")}
+
+
+def test_late_ist_on_a_shared_irq_is_an_irq_latency_finding():
+    fs = findings_of(_ist_trace(50).build(end_us=12_000), {"irq_latency"})
+    assert len(fs) == 1 and fs[0].metrics["irq"] == 79
+    assert fs[0].threads[:2] == ["app/irq_handler", "app/dsp"]

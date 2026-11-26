@@ -3,7 +3,7 @@
 #   ./capture.sh <scenario> [seconds]
 # Scenarios: armctl-inversion armctl-msg-deadlock armctl-jitter armctl-slow-ipc armctl-fixed
 #            zoo-inversion zoo-inherit-ok zoo-abba zoo-msg-deadlock zoo-jitter zoo-starve
-#            zoo-slow-ipc zoo-clean
+#            zoo-slow-ipc zoo-clean zoo-irq zoo-irq-ok
 # Writes <scenario>.kev and <scenario>.jsonl (via kevin-export) in the current directory.
 #
 # tracelogger flags checked with `use tracelogger` on QNX 8.0: -w wide events, -n 0 unlimited
@@ -56,6 +56,8 @@ case "$SCEN" in
     zoo-starve)       set -- "$HERE/zoo_timing" starve ;;
     zoo-slow-ipc)     set -- "$HERE/zoo_timing" slow_ipc ;;
     zoo-clean)        set -- "$HERE/zoo_timing" clean ;;
+    zoo-irq)          set -- "$HERE/zoo_irq" ;;
+    zoo-irq-ok)       set -- "$HERE/zoo_irq_ok" ;;
     *) echo "unknown scenario $SCEN" >&2; exit 2 ;;
 esac
 start "$@"
