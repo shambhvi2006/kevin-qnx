@@ -57,6 +57,7 @@ class _Thread:
     blocked_on: Any = None
     prio_emitted: int = -1
     cpu: int = 0
+    runmask: int = 0  # allowed CPUs as a bitmask (QNX runmask); 0 = any
 
 
 @dataclass
@@ -169,12 +170,15 @@ class Sim:
         self._connected: set[tuple[int, int]] = set()
         self.on_cpu: list[_Thread | None] = [None] * ncpu
         self._irq_pending: dict[int, int] = {}
+        self._assign: dict[int, int] = {}
 
     # -- setup -------------------------------------------------------------
-    def thread(self, name: str, proc: str, prio: int, prog: Program, tid: int | None = None) -> None:
+    def thread(self, name: str, proc: str, prio: int, prog: Program, tid: int | None = None,
+               runmask: int = 0) -> None:
         key = self.b.thread(name, prio, proc=proc, tid=tid)
         pid, tid = (int(x) for x in key.split("/"))
         th = _Thread(name, proc, pid, tid, prio, prog(self.k))
+        th.runmask = runmask
         self.threads.append(th)
         self._make_ready(th)
 
@@ -439,12 +443,28 @@ class Sim:
                     self._push(t + period, kind, obj, code, period)
 
     def _select(self) -> list[_Thread]:
-        """The ncpu highest-priority runnable threads (FIFO within a priority)."""
+        """The highest-priority runnable threads that fit on the CPUs (FIFO within a priority),
+        honouring each thread's runmask. Without runmasks: simply the top ncpu threads."""
         ready = [th for th in self.threads if th.state in ("READY", "RUNNING")]
         ready.sort(key=lambda th: (self._eff(th), -th.ready_seq), reverse=True)
-        return ready[: self.ncpu]
+        if not any(th.runmask for th in ready):
+            return ready[: self.ncpu]
+        free = (1 << self.ncpu) - 1
+        chosen = []
+        self._assign: dict[int, int] = {}
+        for th in ready:
+            ok = free & (th.runmask or free)
+            if ok:
+                c = th.cpu if ok >> th.cpu & 1 else (ok & -ok).bit_length() - 1
+                free &= ~(1 << c)
+                self._assign[id(th)] = c
+                chosen.append(th)
+            if not free:
+                break
+        return chosen
 
     def _dispatch(self) -> None:
+        self._assign = {}
         chosen = self._select()
         keep = set(map(id, chosen))
         # Preempt running threads that lost their CPU.
@@ -453,13 +473,15 @@ class Sim:
                 if th.state == "RUNNING":
                     self._set_state(th, "READY")
                 self.on_cpu[c] = None
+            elif th is not None and self._assign.get(id(th), c) != c:
+                self.on_cpu[c] = None  # runmask placement moves it to another CPU (re-placed below)
         # Place newly chosen threads: their last CPU if free, else the lowest free CPU.
         running = {id(th) for th in self.on_cpu if th is not None}
         for th in chosen:
             if id(th) in running:
                 continue
             free = [c for c, x in enumerate(self.on_cpu) if x is None]
-            c = th.cpu if th.cpu in free else free[0]
+            c = self._assign.get(id(th), th.cpu if th.cpu in free else free[0])
             self.on_cpu[c] = th
             th.cpu = c
             self._set_state(th, "RUNNING")

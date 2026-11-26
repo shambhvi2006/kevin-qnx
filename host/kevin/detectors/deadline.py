@@ -11,6 +11,7 @@ from typing import Any
 
 from ..config import thread_budget
 from ..findings import Finding
+from ..ingest.events import KC_RECEIVE
 from ..model import Model
 from ..model.activations import Activation, analyze_thread, percentile
 from .common import ms, runners_during, us
@@ -51,8 +52,11 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
     # Deliveries QNX logs per receiving thread (COMM class): a thread woken mostly by messages or
     # pulses is a server, not a periodic task (safety_monitor on the real capture: pulse-driven).
     incoming: dict[str, int] = {}
+    comm = any(e.cls == "COMM" for e in model.trace.events)
     for e in model.trace.events:
-        if e.cls == "COMM" and e.ev in ("REC_MESSAGE", "REC_PULSE"):
+        if (e.cls == "COMM" and e.ev in ("REC_MESSAGE", "REC_PULSE")) or (
+                not comm and e.cls == "KER_EXIT" and e.ev in KC_RECEIVE):
+            # (traces without COMM events, e.g. what-if replays: a MsgReceive returning)
             incoming[e.thread] = incoming.get(e.thread, 0) + 1
     out: list[Finding] = []
     for th in tl.threads():

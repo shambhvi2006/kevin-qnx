@@ -23,6 +23,7 @@ class DiffResult:
     new: list[Finding] = field(default_factory=list)
     unchanged: list[tuple[Finding, Finding]] = field(default_factory=list)
     threads: list[dict[str, Any]] = field(default_factory=list)
+    other_threads: int = 0  # threads whose timing changed but that no finding names (not shown)
 
     @property
     def improved(self) -> bool:
@@ -66,6 +67,13 @@ def diff(before: Analysis, after: Analysis) -> DiffResult:
                 interesting = interesting or (vb != va)
         if interesting:
             res.threads.append(row)
+    # On a real system hundreds of OS threads change a little between two captures: show the
+    # threads some finding (before or after) names; the rest are counted, and kept in --json.
+    focus = {t for f in before.findings + after.findings for t in f.threads}
+    if focus:
+        keep = [r for r in res.threads if r["thread"] in focus]
+        res.other_threads = len(res.threads) - len(keep)
+        res.threads = keep
     return res
 
 
@@ -100,6 +108,8 @@ def render_diff(d: DiffResult, color: bool = False, simulated: bool = False) -> 
             out.append(f"  {row['thread']}")
             for p in parts:
                 out.append(f"      {p}")
+    if d.other_threads:
+        out.append(f"  ({d.other_threads} other threads changed a little; no finding names them)")
     out.append("")
     if simulated:
         verdict = ("PREDICTED TO FIX (simulation; re-capture on the target to verify)" if d.improved

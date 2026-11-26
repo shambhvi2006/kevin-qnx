@@ -185,18 +185,19 @@ def cmd_ask(args: argparse.Namespace) -> int:
 
 
 def cmd_whatif(args: argparse.Namespace) -> int:
-    from .sim import whatif
+    from .sim import faithful as is_faithful
+    from .sim import key_kinds, whatif
 
     cfg = _cfg(args)
     a = _run(args.trace, argparse.Namespace(offline=True), cfg)
     w = whatif(a, args.set)
-    bugs = lambda an: sorted({f.kind for f in an.findings if f.severity != "info"})  # noqa: E731
-    faithful = bugs(a) == bugs(w.baseline)
+    bugs = key_kinds
+    faithful = is_faithful(a, w.baseline)
     print(f"KEVIN what-if: SIMULATION, APPROXIMATE (replays recorded CPU demand on a {a.trace.ncpu}-CPU "
           "strict-priority model)")
     print("changes: " + ", ".join(f"{k}.prio={v}" for k, v in w.changes.items()))
     print(f"replay fidelity: unchanged replay {'reproduces' if faithful else 'does NOT reproduce'} the "
-          f"recorded findings (recorded: {', '.join(bugs(a)) or 'none'}; replay: "
+          f"recorded root causes / configured findings (recorded: {', '.join(bugs(a)) or 'none'}; replay: "
           f"{', '.join(bugs(w.baseline)) or 'none'})")
     for n in w.notes:
         print(f"note: {n}")

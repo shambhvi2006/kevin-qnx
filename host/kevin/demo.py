@@ -78,8 +78,9 @@ def run_demo(out: Path, config: str | None = None) -> Path:
     from .sim import whatif
 
     w = whatif(before, ["telemetry.prio=8"])
-    faithful = sorted({f.kind for f in before.findings if f.severity != "info"}) == \
-        sorted({f.kind for f in w.baseline.findings if f.severity != "info"})
+    from .sim import faithful as is_faithful
+
+    faithful = is_faithful(before, w.baseline)
     (out / "whatif.html").write_text(render_diff_html(w.baseline, w.after, w.result, simulation={
         "changes": w.changes, "faithful": faithful, "notes": w.notes}), encoding="utf-8")
     cards.append(Card("whatif", "Try a fix before rebuilding",

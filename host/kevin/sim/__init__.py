@@ -19,6 +19,7 @@ Pure: no I/O.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter, defaultdict, deque
 from collections.abc import Generator
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from typing import Any
 
 from ..analysis import Analysis, analyze
 from ..diff import DiffResult, diff
+from ..findings import ROOT_CAUSE_KINDS
 from ..ingest.events import (
     KC_CONNECT,
     KC_MUTEX_LOCK,
@@ -72,18 +74,34 @@ def build_plan(a: Analysis) -> Plan:  # noqa: C901 - one pass over a thread's ev
             plan.procs[int(k)] = v
 
     # Connections: (client pid, coid) -> channel name; MsgReceive chid -> channel name.
-    conn: dict[tuple[int, int], str] = {}
+    # Connections: (client pid, coid) -> channel, over time: real processes detach and reattach, so
+    # one coid names different servers at different times (armctl_main on the real target).
+    conn: dict[tuple[int, int], list[tuple[int, str]]] = defaultdict(list)
+    pending: dict[str, tuple[int, int]] = {}  # thread -> (server pid, chid) awaiting its exit
     for e in tr.events:
         if e.cls == "KER_CALL" and e.ev in KC_CONNECT and "server_pid" in e.args:
-            ch = f"{int(e.args['server_pid'])}:{int(e.args.get('chid', e.args.get('coid', 1)))}"
-            conn[(e.pid, int(e.args.get("coid", 0)))] = ch
-            plan.channels[ch] = int(e.args["server_pid"])
+            spid = int(e.args["server_pid"]) or e.pid  # pid 0 = this process (a self-connection)
+            chid = int(e.args.get("chid", 1))
+            if "coid" in e.args:  # synthetic traces carry the coid on the call
+                conn[(e.pid, int(e.args["coid"]))].append((e.t_ns, f"{spid}:{chid}"))
+                plan.channels[f"{spid}:{chid}"] = spid
+            else:
+                pending[e.thread] = (spid, chid)
+        elif e.cls == "KER_EXIT" and e.ev in KC_CONNECT and e.thread in pending and "coid" in e.args:
+            # real QNX 8.0: the server is on the call, the coid on its exit
+            spid, chid = pending.pop(e.thread)
+            conn[(e.pid, int(e.args["coid"]))].append((e.t_ns, f"{spid}:{chid}"))
+            plan.channels[f"{spid}:{chid}"] = spid
     by_idx_txn = {t.idx_send: t for t in a.model.ipc.txns}
 
     def chan_for_send(e: Any) -> str | None:
-        ch = conn.get((e.pid, int(e.args.get("coid", -1))))
-        if ch is None and e.idx in by_idx_txn and by_idx_txn[e.idx].server_pid is not None:
-            spid = by_idx_txn[e.idx].server_pid
+        hist = conn.get((e.pid, int(e.args.get("coid", -1))), [])
+        k = bisect_right([t for t, _ in hist], e.t_ns) - 1
+        ch = hist[k][1] if k >= 0 else None
+        txn = by_idx_txn.get(e.idx)
+        spid = txn.server_pid if txn is not None else None
+        if spid is not None and (ch is None or plan.channels.get(ch) != spid):
+            # the COMM events name the server that really got it: trust them over the coid table
             ch = next((c for c, p in plan.channels.items() if p == spid), f"{spid}:1")
             plan.channels.setdefault(ch, spid)
         return ch
@@ -101,7 +119,7 @@ def build_plan(a: Analysis) -> Plan:  # noqa: C901 - one pass over a thread's ev
 
     events_by_th: dict[str, list[Any]] = defaultdict(list)
     for e in tr.events:
-        if e.cls in ("THREAD", "KER_CALL", "KER_EXIT"):
+        if e.cls in ("THREAD", "KER_CALL", "KER_EXIT") or (e.cls == "COMM" and e.ev == "REC_PULSE"):
             events_by_th[e.thread].append(e)
 
     owner_locks: dict[str, list[tuple[int, str]]] = defaultdict(list)
@@ -159,6 +177,11 @@ def build_plan(a: Analysis) -> Plan:  # noqa: C901 - one pass over a thread's ev
                     flush(e.t_ns)
                     sleeping = True  # replayed as "blocked until its recorded wake time"
                 continue
+            if e.cls == "COMM":  # REC_PULSE (real QNX 8.0): a pulse reached this thread
+                ch = _last_rx_chan(ops)
+                if ch:
+                    pulse_rx[ch].append(e.t_ns)
+                continue
             if e.cls == "KER_EXIT":
                 if e.ev in KC_RECEIVE and e.args.get("pulse") is not None:
                     ch = next((c for c in plan.channels if c == f"{pid}:{e.args.get('chid', '')}"), None)
@@ -210,8 +233,10 @@ def build_plan(a: Analysis) -> Plan:  # noqa: C901 - one pass over a thread's ev
         label = a.model.label(th)
         prio = next((iv.prio for iv in a.model.timeline.intervals[th] if iv.prio is not None), 10)
         base = min((iv.prio for iv in a.model.timeline.intervals[th] if iv.prio is not None), default=prio)
+        cpus = {iv.cpu for iv in a.model.timeline.intervals[th] if iv.state == "RUNNING"}
+        mask = sum(1 << c for c in cpus) if 0 < len(cpus) < plan.ncpu else 0
         plan.threads[th] = {"label": label, "proc": label.split("/")[0], "prio": base,
-                            "ops": start + ops, "op_t": [0] * len(start) + op_t}
+                            "ops": start + ops, "op_t": [0] * len(start) + op_t, "runmask": mask}
         for e in evs:  # a contended lock names its owner: the owner held that mutex by then
             if e.cls == "KER_CALL" and e.ev in KC_MUTEX_LOCK and e.args.get("owner"):
                 owner_locks[str(e.args["owner"])].append((e.t_ns, str(e.args.get("sync", ""))))
@@ -354,7 +379,8 @@ def replay(a: Analysis, plan: Plan, prios: dict[str, int] | None = None) -> Trac
         sim.channel(ch, plan.procs.get(spid, f"pid{spid}"))
     for key, t in sorted(plan.threads.items()):
         prio = (prios or {}).get(key, t["prio"])
-        sim.thread(key, t["proc"], prio, _program(t["ops"]), tid=int(key.split("/")[1]))
+        sim.thread(key, t["proc"], prio, _program(t["ops"]), tid=int(key.split("/")[1]),
+                   runmask=t.get("runmask", 0))
     for t_us, ch, code in plan.pulses:
         if ch in sim.chans:
             sim.pulse_at(ch, t_us, code)
@@ -386,6 +412,18 @@ def parse_set(model_find: Any, sets: list[str]) -> dict[str, int]:
         for k in keys:
             out[k] = p
     return out
+
+
+def key_kinds(an: Analysis) -> list[str]:
+    """What an unchanged replay must reproduce to be trusted: root causes and findings on threads
+    with a configured budget (confidence observed). Inferred symptoms on unconfigured threads
+    (a stray jitter on a thread nobody gave a period) are guesses, not part of the check."""
+    return sorted({f.kind for f in an.findings if f.severity != "info"
+                   and (f.kind in ROOT_CAUSE_KINDS or f.confidence == "observed")})
+
+
+def faithful(recorded: Analysis, baseline: Analysis) -> bool:
+    return key_kinds(recorded) == key_kinds(baseline)
 
 
 def whatif(a: Analysis, sets: list[str]) -> WhatIf:

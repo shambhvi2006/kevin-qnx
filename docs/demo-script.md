@@ -42,14 +42,16 @@ kevin analyze traces/armctl-inversion -c kevin.example.yaml
 ## 4. Try the fix, then prove it (1:40–2:20)
 
 ```bash
-kevin whatif traces/armctl-inversion --set telemetry.prio=8 -c kevin.example.yaml
-kevin diff traces/armctl-inversion traces/armctl-fixed -c kevin.example.yaml
-kevin check traces/armctl-fixed -c kevin.example.yaml --fail-on high; echo $?
+kevin whatif traces/real/armctl-inversion --set telemetry.prio=8 -c kevin.example.yaml
+kevin diff traces/real/armctl-inversion traces/real/armctl-fixed -c kevin.example.yaml
+kevin check traces/real/armctl-fixed -c kevin.example.yaml --fail-on high; echo $?
 ```
 
 - Say: "Before rebuilding, the what-if simulator replays the recorded CPU demand with new priorities.
-  It says it's a simulation, and checks first that an unchanged replay reproduces the bug." Then the
-  diff of real traces: worst response 8,005 us → 216 us, deadline misses 5 → 0, FIX VERIFIED. Then
+  It says it's a simulation, and checks first that an unchanged replay reproduces the bug. Lowering
+  telemetry alone only cuts the inversion 8 → 2: sensor_reader preempts logger too. Priority tweaks
+  move the problem; inheritance fixes it." Then the diff of the real traces after the real fix:
+  worst response 8,141 us → 516 us, deadline misses 23 → 0, FIX VERIFIED. Then
   `kevin check` exits 0 and gives CI a JUnit file and a job summary.
 
 ## 5. Honest numbers (2:20–2:45)

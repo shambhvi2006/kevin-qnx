@@ -68,8 +68,14 @@ What `kevin analyze` says about the inversion trace:
     Evidence: [#11034] [#11035] [#11133] ...
 ```
 
-and `kevin diff` after the fix: `control_loop` worst response **8005 us → 216 us**, deadline misses
-**5 → 0**, `FIX VERIFIED`.
+and `kevin diff` after the fix, on **real QNX 8.0 captures**
+(`kevin diff traces/real/armctl-inversion traces/real/armctl-fixed`): `control_loop` worst response
+**8141 us → 516 us**, deadline misses **23 → 0**, the inversion resolved, `FIX VERIFIED`.
+
+`kevin whatif` on the same real trace (an approximate replay that first checks it reproduces the
+recorded bug) shows why the fix must be inheritance rather than priority tweaks: lowering `telemetry`
+alone only cuts the inversion from 8 to 2 occurrences, because `sensor_reader` also preempts `logger`;
+lowering both resolves it but makes `sensor_reader` miss its own deadlines.
 
 ## Eval on real QNX 8.0 captures (13 scenarios)
 
