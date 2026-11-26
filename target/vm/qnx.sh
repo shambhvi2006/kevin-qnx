@@ -43,7 +43,7 @@ in_ctr() {
         || die "container $CTR is not running: run 'target/vm/qnx.sh up' first"
     local tty=()
     [ -t 0 ] && [ -t 1 ] && tty=(-it)
-    docker exec "${tty[@]}" -w "$ROOT" "$CTR" bash -c \
+    docker exec ${tty[@]+"${tty[@]}"} -w "$ROOT" "$CTR" bash -c \
         "source '$SDP/qnxsdp-env.sh' >/dev/null && $*"
 }
 

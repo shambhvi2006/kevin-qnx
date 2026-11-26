@@ -1,7 +1,7 @@
 # Build KEVIN's target-side programs with the QNX SDP 8.0 toolchain.
 #   source ~/qnx800/qnxsdp-env.sh && make -C target            (aarch64le, default)
 #   make -C target ARCH=x86_64                                    (x86_64 VM)
-# TODO(verify): qcc -V target names for SDP 8.0 (gcc_ntoaarch64le / gcc_ntox86_64).
+# qcc -V target names checked on SDP 8.0: gcc_ntoaarch64le, gcc_ntox86_64.
 
 ARCH   ?= aarch64le
 ifeq ($(ARCH),x86_64)
