@@ -1,4 +1,4 @@
-from fixtures import findings_of, inversion_trace
+from fixtures import builder, findings_of, inversion_trace
 
 
 def test_semaphore_inversion_detected():
@@ -12,6 +12,31 @@ def test_semaphore_inversion_detected():
     assert f.metrics["preempted_us"] >= 2900
     assert f.confidence == "inferred"  # semaphore holder = next poster
     assert f.evidence, "findings must cite events"
+
+
+def test_signalling_semaphore_is_not_a_lock():
+    """H waits on a semaphore L only ever posts (a 'go' signal, as on the real QNX capture): H is
+    waiting for work, not for a resource L holds, so M running meanwhile is not an inversion."""
+    b = builder()
+    b.thread("H", 40)
+    b.thread("L", 10)
+    b.thread("M", 20)
+    b.block("M", "NANOSLEEP", 0)
+    b.run("L", 0)
+    b.run("H", 10)
+    b.kcall("H", 20, "SyncSemWait", sync="go")
+    b.block("H", "SEM", 20, sync="go")
+    b.run("L", 20)
+    b.ready("L", 100)
+    b.run("M", 100)
+    b.block("M", "NANOSLEEP", 5100)
+    b.run("L", 5100)
+    b.kcall("L", 5200, "SyncSemPost", sync="go")
+    b.ready("L", 5200)
+    b.run("H", 5200)
+    b.block("H", "NANOSLEEP", 5300)
+    b.run("L", 5300)
+    assert findings_of(b.build(end_us=6000), {"priority_inversion"}) == []
 
 
 def test_mutex_without_inheritance_is_inversion():

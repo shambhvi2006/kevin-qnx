@@ -244,14 +244,15 @@ scp root@<target>:/tmp/kevin/armctl-inversion.* traces/armctl-inversion/
 
 ## 14. Open questions / verify on day 1
 
-- [ ] Is the QNX 8.0 kernel instrumented by default, or do we need an instrumented `procnto`?
-- [ ] Do thread-state events carry the thread's **priority**? (Check `tracelogger` wide mode.) If not, reconstruct it from `SchedSet`/thread-create kernel calls.
-- [ ] Do `THMUTEX`/`THSEM` events, or the `SyncMutexLock`/`SyncSemWait` kernel-call events, carry the sync-object address, so waiters can be linked to owners?
+- [x] Is the QNX 8.0 kernel instrumented by default, or do we need an instrumented `procnto`? **mkqnximage images boot `procnto-smp-instr`; tracing works out of the box.**
+- [x] Do thread-state events carry the thread's **priority**? **Yes, in wide mode (`-w`): words are `[pid, tid, prio, policy]`.**
+- [x] Do `THMUTEX`/`THSEM` events, or the `SyncMutexLock`/`SyncSemWait` kernel-call events, carry the sync-object address? **The kernel-call entries do (64-bit: words 0+1). Uncontended `SyncSemWait`s are logged too, which tells locks from signalling semaphores.**
 - [ ] Can `MsgSend`/`MsgReceive`/`MsgReply` events be matched into transactions (channel/connection IDs, rcvid)?
 - [ ] Which interrupt events exist (entry/exit, IST handoff) for IRQ latency?
 - [ ] Does `tracelogger -f -` streaming work well enough for live mode over ssh?
-- [ ] Is there a QNX 8.0 VM image that runs well on Apple Silicon (aarch64), or do we use a Raspberry Pi or x86 QEMU?
+- [x] Is there a QNX 8.0 VM image that runs well on Apple Silicon? **Yes: `mkqnximage --type=qemu --arch=aarch64le` + `qemu-system-aarch64` under TCG (cortex-a57, GICv2). HVF doesn't boot it: QNX startup needs a GICv2 or GIC sysregs, Apple CPUs have neither. Note: on QEMU the timer tick coalesces sub-ms wakeups.**
 - [ ] Devpost rules: AI-assisted code, demo-video length, the codelab submission field.
+- [x] (partly) libtraceparser facts found on the target: header info (cycles/sec, ncpu) are decimal strings; kernel-call enter+exit share one callback, the code has bit 0x80 = exit and 0x200 = 64-bit args; INT class only registers over 0..0xffffffff and has only INT_DELIVER (no ISR entry/exit in 8.0); procnto idle threads (pid 1, prio 0) never log READY; THRUNNING is re-logged on re-dispatch. Still open below.
 - [ ] `kevin_export.c`: `traceparser_cs_range()` signature, `_TRACE_MAX_*_NUM` bounds, `traceparser_get_info()` keys (cycles/sec, ncpu), CONTROLTIME msb handling, `/dev/stdin` streaming.
 - [ ] Kernel-call arg word offsets: `MsgSendv` coid, `MsgReceivev` exit (rcvid + client pid/tid), `MsgReplyv` rcvid, `ConnectAttach` pid/chid + coid on exit, `Sync*` sync address, and how to decode `sync->__owner` into `pid/tid` (exporter emits `owner_raw` for now; the host wants `owner`).
 - [ ] PROCCREATE_NAME / thread-name event layouts; whether thread names set by `pthread_setname_np` appear in the trace.

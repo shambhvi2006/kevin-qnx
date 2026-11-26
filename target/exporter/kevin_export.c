@@ -73,6 +73,15 @@ static uint64_t info_u64(tp_t *tp, info_modes_t key, uint64_t dflt)
     if (p == NULL) {
         return dflt;
     }
+    /* On QNX 8.0 the header values are decimal strings (cycles/sec came back as ASCII digits). */
+    const char *cs = p;
+    if (cs[0] >= '0' && cs[0] <= '9') {
+        char buf[32];
+        size_t n = strnlen(cs, sizeof buf - 1);
+        memcpy(buf, cs, n);
+        buf[n] = '\0';
+        return (uint64_t)strtoull(buf, NULL, 10);
+    }
     if (len == sizeof(uint64_t)) {
         uint64_t v;
         memcpy(&v, p, sizeof v);
@@ -300,7 +309,7 @@ static const char *kcall_name(unsigned k)
 
 /* Decode the arguments KEVIN needs. TODO(verify) every word offset against real traces: with
  * _NTO_TRACE_KERCALL64 set, pointer-sized arguments take two words. */
-static void kcall_args(exp_state_t *st, int enter, unsigned k, const unsigned *b, unsigned n)
+static void kcall_args(exp_state_t *st, int enter, int wide, unsigned k, const unsigned *b, unsigned n)
 {
     int first = 1;
 #define SEP() do { if (!first) fputc(',', st->out); first = 0; } while (0)
@@ -334,16 +343,25 @@ static void kcall_args(exp_state_t *st, int enter, unsigned k, const unsigned *b
     if (enter && (k == __KER_SYNC_MUTEX_LOCK || k == __KER_SYNC_MUTEX_UNLOCK || k == __KER_SYNC_SEM_WAIT
                   || k == __KER_SYNC_SEM_POST || k == __KER_SYNC_CONDVAR_WAIT || k == __KER_SYNC_CONDVAR_SIGNAL)
         && n > 0) {
-        SEP(); fprintf(st->out, "\"sync\":\"0x%x\"", b[0]);
-        if (k == __KER_SYNC_MUTEX_LOCK && n > 2) {
-            fprintf(st->out, ",\"owner_raw\":\"0x%x\"", b[2]);
+        /* with _NTO_TRACE_KERCALL64 the sync pointer is two words (low, high) */
+        uint64_t addr = (wide && n > 1) ? ((uint64_t)b[1] << 32) | b[0] : b[0];
+        SEP(); fprintf(st->out, "\"sync\":\"0x%" PRIx64 "\"", addr);
+        unsigned ow = wide ? 3 : 2;
+        if (k == __KER_SYNC_MUTEX_LOCK && n > ow) {
+            fprintf(st->out, ",\"owner_raw\":\"0x%x\"", b[ow]);
         }
     }
     raw_args(st, b, n, first);
 #undef SEP
 }
 
-static int on_kcall(tp_t *tp, void *ud, unsigned hdr, unsigned time, unsigned *buf, unsigned len, int enter)
+/* Kernel calls. libtraceparser delivers entries and exits to the same callback (both classes map
+ * to one internal class; registering the second replaces the first), so the event code says which:
+ * bit 0x80 = exit, bit 0x200 (_NTO_TRACE_KERCALL64) = 64-bit argument words, low 7 bits = the
+ * __KER_* number. Seen on the first real QNX 8.0 capture: SyncSemWait enter 597 (0x255), exit 213 (0xd5). */
+#define KEVIN_KCALL_EXIT 0x80u
+
+static int on_kcall(tp_t *tp, void *ud, unsigned hdr, unsigned time, unsigned *buf, unsigned len)
 {
     exp_state_t *st = ud;
     header(st, tp);
@@ -352,7 +370,9 @@ static int on_kcall(tp_t *tp, void *ud, unsigned hdr, unsigned time, unsigned *b
     }
     unsigned cpu = _NTO_TRACE_GETCPU(hdr);
     unsigned code = _NTO_TRACE_GETEVENT(hdr);
-    unsigned k = code & _NTO_TRACE_KERCALLMASK;
+    int enter = (code & KEVIN_KCALL_EXIT) == 0;
+    int wide = (code & _NTO_TRACE_KERCALL64) != 0;
+    unsigned k = code & (KEVIN_KCALL_EXIT - 1u);
     uint64_t t = to_ns(st, tp, cpu, time);
     int pid = cpu < MAX_CPUS ? st->run_pid[cpu] : 0;
     int tid = cpu < MAX_CPUS ? st->run_tid[cpu] : 0;
@@ -364,19 +384,9 @@ static int on_kcall(tp_t *tp, void *ud, unsigned hdr, unsigned time, unsigned *b
     }
     begin(st, t, cpu, enter ? "KER_CALL" : "KER_EXIT", name, pid, tid, -1);
     fprintf(st->out, ",\"args\":{\"code\":%u,", code);
-    kcall_args(st, enter, k, buf, len);
+    kcall_args(st, enter, wide, k, buf, len);
     fputs("}}\n", st->out);
     return EOK;
-}
-
-static int on_kenter(tp_t *s, void *u, unsigned h, unsigned t, unsigned *b, unsigned l)
-{
-    return on_kcall(s, u, h, t, b, l, 1);
-}
-
-static int on_kexit(tp_t *s, void *u, unsigned h, unsigned t, unsigned *b, unsigned l)
-{
-    return on_kcall(s, u, h, t, b, l, 0);
 }
 
 /* ---------------------------------------------------------------- interrupts, comm, control */
@@ -457,13 +467,17 @@ static int on_control(tp_t *tp, void *ud, unsigned hdr, unsigned time, unsigned 
 
 /* ---------------------------------------------------------------- main */
 
-static int reg(tp_t *tp, exp_state_t *st, tracep_callb_func_t fn, unsigned cls)
+/* Event ranges libtraceparser (QNX 8.0) accepts per class, found by probing on the target:
+ * kernel-call classes take 0..511 (1023 fails), the INT class only its full range
+ * _NTO_TRACE_INTFIRST.._NTO_TRACE_INTLAST, the others 0.._NTO_TRACE_MAX_CODES. */
+static int reg(tp_t *tp, exp_state_t *st, tracep_callb_func_t fn, unsigned cls, unsigned lo, unsigned hi, int required)
 {
-    if (traceparser_cs_range(tp, st, fn, cls, 0, _NTO_TRACE_MAX_CODES) == -1) {
+    if (traceparser_cs_range(tp, st, fn, cls, lo, hi) == -1) {
         unsigned len = 0;
-        const char *msg = traceparser_get_info(tp, _TRACEPARSER_INFO_ERROR_STR, &len);
-        fprintf(stderr, "kevin-export: traceparser_cs_range(class %u): %s\n", cls, msg ? msg : "error");
-        return -1;
+        const unsigned *err = traceparser_get_info(tp, _TRACEPARSER_INFO_ERROR, &len);
+        fprintf(stderr, "kevin-export: %s: traceparser_cs_range(class %u, %u..%u) failed (error %d)\n",
+                required ? "error" : "warning", cls, lo, hi, err ? (int)*err : -1);
+        return required ? -1 : 0;
     }
     return 0;
 }
@@ -486,10 +500,14 @@ int main(int argc, char **argv)
         return 1;
     }
     traceparser_sort(tp, _TRACEPARSER_SORT);
-    if (reg(tp, &st, on_prth, _NTO_TRACE_THREAD) == -1 || reg(tp, &st, on_prth, _NTO_TRACE_PROCESS) == -1
-        || reg(tp, &st, on_kenter, _NTO_TRACE_KERCALLENTER) == -1
-        || reg(tp, &st, on_kexit, _NTO_TRACE_KERCALLEXIT) == -1 || reg(tp, &st, on_int, _NTO_TRACE_INT) == -1
-        || reg(tp, &st, on_comm, _NTO_TRACE_COMM) == -1 || reg(tp, &st, on_control, _NTO_TRACE_CONTROL) == -1) {
+    const unsigned codes = _NTO_TRACE_MAX_CODES, kcodes = 511;
+    if (reg(tp, &st, on_prth, _NTO_TRACE_THREAD, 0, codes, 1) == -1
+        || reg(tp, &st, on_prth, _NTO_TRACE_PROCESS, 0, codes, 1) == -1
+        || reg(tp, &st, on_kcall, _NTO_TRACE_KERCALLENTER, 0, kcodes, 1) == -1
+        || reg(tp, &st, on_kcall, _NTO_TRACE_KERCALLEXIT, 0, kcodes, 1) == -1
+        || reg(tp, &st, on_int, _NTO_TRACE_INT, _NTO_TRACE_INTFIRST, _NTO_TRACE_INTLAST, 0) == -1
+        || reg(tp, &st, on_comm, _NTO_TRACE_COMM, 0, codes, 0) == -1
+        || reg(tp, &st, on_control, _NTO_TRACE_CONTROL, 0, codes, 0) == -1) {
         traceparser_destroy(&tp);
         return 1;
     }

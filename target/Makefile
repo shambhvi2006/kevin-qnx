@@ -25,7 +25,7 @@ $(OUT):
 	mkdir -p $@
 
 $(OUT)/kevin-export: exporter/kevin_export.c | $(OUT)
-	$(CC) $(CFLAGS) -o $@ $< -ltraceparser
+	$(CC) $(CFLAGS) -o $@ $< -Wl,-Bstatic -ltraceparser -Wl,-Bdynamic   # static: the target image has no libtraceparser.so
 
 $(OUT)/armctl: armctl/armctl.c common/kevin_rt.h | $(OUT)
 	$(CC) $(CFLAGS) -o $@ $<

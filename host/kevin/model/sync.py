@@ -5,6 +5,10 @@ Resolution order (CLAUDE.md principle 4, honest confidence):
 2. the next thread that releases the same object (unlock / post / signal) -> inferred
    For a contended QNX mutex this is the owner almost by definition; semaphores and condvars
    have no owner, so the poster/signaller is the best available answer.
+   A semaphore counts as a *lock* only if the poster had itself taken it (its last call on that
+   semaphore was a wait). A thread that only posts it is signalling an event (a "go" semaphore):
+   the waiter is waiting for work, not for a resource, so there is no holder. Found on the first
+   real QNX capture, where a signalling semaphore otherwise looked like an inversion.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from dataclasses import dataclass, field
 
-from ..ingest.events import KC_CV_SIGNAL, KC_MUTEX_UNLOCK, KC_SEM_POST, Trace
+from ..ingest.events import KC_CV_SIGNAL, KC_MUTEX_UNLOCK, KC_SEM_POST, KC_SEM_WAIT, Trace
 from .timeline import Interval
 
 _RELEASE = {"MUTEX": KC_MUTEX_UNLOCK, "SEM": KC_SEM_POST, "CONDVAR": KC_CV_SIGNAL}
@@ -55,6 +59,18 @@ class SyncIndex:
                         (e.t_ns, e.thread, e.idx)
                     )
         self._rel_t = {k: [r[0] for r in v] for k, v in self._rel.items()}
+        # per (semaphore, thread): times of its waits (+1) and posts (-1), to tell locks from signals
+        self._sem_ops: dict[tuple[str, str], list[tuple[int, int]]] = {}
+        for e in trace.events:
+            if e.cls == "KER_CALL" and "sync" in e.args and (e.ev in KC_SEM_WAIT or e.ev in KC_SEM_POST):
+                self._sem_ops.setdefault((str(e.args["sync"]), e.thread), []).append(
+                    (e.t_ns, 1 if e.ev in KC_SEM_WAIT else -1))
+
+    def _took_it(self, sync: str, thread: str, t: int) -> bool:
+        """Was `thread`'s last call on semaphore `sync` before `t` a wait (it holds it as a lock)?"""
+        ops = self._sem_ops.get((sync, thread), [])
+        i = bisect_left(ops, (t, -2))
+        return i > 0 and ops[i - 1][1] == 1
 
     def holder(self, iv: Interval) -> Holder | None:
         pid = int(iv.thread.split("/")[0])
@@ -77,6 +93,8 @@ class SyncIndex:
             if t > iv.t1 + _SLACK_NS:
                 break
             if th != iv.thread:
+                if iv.state == "SEM" and not self._took_it(str(sync), th, t):
+                    return None  # a signalling semaphore: nobody holds it
                 verb = {"MUTEX": "unlocked", "SEM": "posted", "CONDVAR": "signalled"}[iv.state]
                 return Holder(th, "inferred", [idx], f"next thread that {verb} it")
         return None

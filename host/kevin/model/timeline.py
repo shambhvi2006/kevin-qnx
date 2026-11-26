@@ -79,6 +79,11 @@ class Timeline:
             yield from ivs
 
 
+def is_idle_thread(e: Any) -> bool:
+    """procnto's per-CPU idle threads (pid 1 at priority 0) are the CPU being idle, not work."""
+    return e.pid == 1 and e.prio == 0
+
+
 def build_timeline(trace: Trace) -> Timeline:
     """Per-thread intervals. Impossible sequences mean the trace lost events (tracelogger buffer
     overruns); the unexplained stretch becomes an UNKNOWN interval instead of a guess:
@@ -91,6 +96,13 @@ def build_timeline(trace: Trace) -> Timeline:
     * a thread is preempted (RUNNING -> READY) but nothing else runs on that CPU while it waits: an
       idle CPU would have run it, so it really blocked at some unseen point and its RUNNING stretch
       is UNKNOWN.
+
+    Two things real QNX 8.0 traces do that are *not* lost events (seen on the first real capture):
+
+    * THRUNNING re-logged for a thread already RUNNING on the same CPU (a re-dispatch): merged;
+    * the kernel's per-CPU idle threads (procnto, pid 1, priority 0) never log READY when
+      preempted: they are left out, so an idle CPU is one with no thread RUNNING (as in KEVIN's
+      synthetic traces).
 
     TODO(verify): on QNX 8.0 SMP, the cpu of a THRUNNING event is the CPU the thread runs on.
     """
@@ -112,9 +124,16 @@ def build_timeline(trace: Trace) -> Timeline:
             continue
         if e.cls != "THREAD" or not e.ev.startswith("TH"):
             continue
+        if is_idle_thread(e):
+            continue
         state = e.ev[2:]
         if state == "CREATE":
             continue
+        if state == "RUNNING":
+            cur = open_.get(th)
+            if cur is not None and cur.state == "RUNNING" and cur.cpu == e.cpu:
+                on_cpu[e.cpu] = th  # QNX re-logged the dispatch: same RUNNING stretch
+                continue
         if state == "DESTROY":
             state = "DEAD"
         if state == "RUNNING":

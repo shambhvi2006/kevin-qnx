@@ -11,7 +11,8 @@
 #   target/vm/qnx.sh build [ARCH]           make -C target (default aarch64le)
 #   target/vm/qnx.sh image                  mkqnximage: a QEMU aarch64le target image
 #   target/vm/qnx.sh qemu-args              show how mkqnximage itself would launch QEMU
-#   target/vm/qnx.sh run                    boot the image in QEMU on the Mac (serial console)
+#   target/vm/qnx.sh run [-h]               boot the image in QEMU on the Mac (-h: headless, waits for ssh)
+#   target/vm/qnx.sh stop                   stop a headless target
 #   target/vm/qnx.sh ssh [cmd...]           ssh root@target (127.0.0.1:2222 forwarded)
 #   target/vm/qnx.sh ssh-key                install your ssh key on the target (asks password once)
 #   target/vm/qnx.sh deploy [ARCH]          copy target/build/<ARCH>/* to /data/kevin on the target
@@ -19,7 +20,7 @@
 #   target/vm/qnx.sh down                   stop the container and colima
 #
 # Env: QNX_SDP (default ~/qnx800), KEVIN_QNX_IMAGE (default target/vm/image), KEVIN_SSH_PORT (2222),
-#      KEVIN_ACCEL (hvf|tcg, default hvf), KEVIN_SMP (4), KEVIN_MEM (2048).
+#      KEVIN_ACCEL (tcg|hvf, default tcg), KEVIN_SMP (4), KEVIN_MEM (2048).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -29,7 +30,8 @@ IMG=${KEVIN_QNX_IMAGE:-$VM/image}
 CTR=kevin-qnx
 TAG=kevin-qnx:sdp800
 PORT=${KEVIN_SSH_PORT:-2222}
-ACCEL=${KEVIN_ACCEL:-hvf}
+ACCEL=${KEVIN_ACCEL:-tcg}   # HVF boots the kernel but QNX startup needs a GICv2 or GIC sysregs: Apple CPUs have neither
+MACHINE=${KEVIN_MACHINE:-virt,gic-version=2}   # mkqnximage uses virt-4.2, which QEMU 11 no longer has
 SMP=${KEVIN_SMP:-4}
 MEM=${KEVIN_MEM:-2048}
 KEY="$HOME/.ssh/kevin_qnx_ed25519"   # dedicated key baked into the image for root login
@@ -169,26 +171,53 @@ cmd_qemu_args() {
 }
 
 cmd_run() {
+    # Mirrors mkqnximage's own qemu/runimage for aarch64le (machine virt-4.2, virtio blk/net/rng,
+    # -kernel ifs.bin), with two Mac changes: HVF acceleration (-cpu host) instead of KVM, and
+    # QEMU user-mode NAT (DHCP 10.0.2.15) with ssh forwarded to 127.0.0.1:$PORT instead of a bridge.
+    # 'run -h' runs headless: console to $IMG/output/qemu.out, then waits for ssh.
     command -v qemu-system-aarch64 >/dev/null || die "brew install qemu"
-    local out="$IMG/output" ifs disk
-    # TODO(verify): file names mkqnximage writes for --type=qemu --arch=aarch64le, and the machine /
-    # devices its QNX virt startup expects (compare with 'qnx.sh qemu-args').
-    ifs=$(ls "$out"/ifs*.bin "$out"/*ifs* 2>/dev/null | head -1 || true)
-    disk=$(ls "$out"/disk-qemu* "$out"/*.img "$out"/disk* 2>/dev/null | grep -v '\.vmdk$' | head -1 || true)
-    [ -n "$ifs" ] || die "no IFS in $out: run 'qnx.sh image' first"
-    local cpu=(-cpu host -accel hvf)
-    [ "$ACCEL" = tcg ] && cpu=(-cpu cortex-a57 -accel tcg,thread=multi)
-    local args=(-machine virt,gic-version=3 "${cpu[@]}" -smp "$SMP" -m "$MEM" -nographic
-                -kernel "$ifs"
+    local out="$IMG/output" headless=0
+    [ "${1:-}" = -h ] && headless=1
+    [ -f "$out/ifs.bin" ] && [ -f "$out/disk-qemu" ] || die "no image in $out: run 'qnx.sh image' first"
+    local mac ram
+    mac=$(sed -n "s/^OPT_MACADDR='\(.*\)'/\1/p" "$out/options")
+    ram=$(sed -n "s/^OPT_RAM='\(.*\)'/\1/p" "$out/options")
+    local cpu=(-accel hvf -cpu host)
+    [ "$ACCEL" = tcg ] && cpu=(-accel tcg,thread=multi -cpu cortex-a57)
+    local args=(-machine "$MACHINE" "${cpu[@]}" -smp "$SMP" -m "${ram:-$MEM}"
+                -drive "file=$out/disk-qemu,format=raw,if=none,id=drv0" -device virtio-blk-device,drive=drv0
                 -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$PORT-:22"
-                -device virtio-net-device,netdev=net0
+                -device "virtio-net-device,netdev=net0${mac:+,mac=$mac}"
+                -pidfile "$out/qemu.pid" -display none -kernel "$out/ifs.bin"
                 -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-device,rng=rng0)
-    if [ -n "$disk" ]; then
-        args+=(-drive "file=$disk,if=none,id=hd0,format=raw" -device virtio-blk-device,drive=hd0)
+    if [ "$headless" = 1 ]; then
+        if [ -f "$out/qemu.pid" ] && kill -0 "$(cat "$out/qemu.pid")" 2>/dev/null; then
+            say "Already running (pid $(cat "$out/qemu.pid"))"
+        else
+            rm -f "$out/qemu.out"
+            qemu-system-aarch64 "${args[@]}" -serial "file:$out/qemu.out" -monitor none -daemonize
+            say "Booting headless (console: $out/qemu.out)"
+        fi
+        local i
+        for i in $(seq 1 90); do
+            if perl -e "alarm 8; exec @ARGV" ssh "${SSH_OPTS[@]}" -p "$PORT" -o ConnectTimeout=3 -o BatchMode=yes root@127.0.0.1 true 2>/dev/null; then
+                say "Target is up: target/vm/qnx.sh ssh"
+                return 0
+            fi
+            sleep 2
+        done
+        tail -20 "$out/qemu.out" >&2
+        die "no ssh after 180 s (console log above)"
     fi
-    say "Booting QNX (Ctrl-A x quits; ssh: target/vm/qnx.sh ssh, port $PORT)"
-    echo "qemu-system-aarch64 ${args[*]}"
-    exec qemu-system-aarch64 "${args[@]}"
+    say "Booting QNX (Ctrl-A x quits; ssh from another terminal: target/vm/qnx.sh ssh)"
+    echo "qemu-system-aarch64 ${args[*]} -serial mon:stdio"
+    exec qemu-system-aarch64 "${args[@]}" -serial mon:stdio
+}
+
+cmd_stop() {
+    local pidf="$IMG/output/qemu.pid"
+    if [ -f "$pidf" ] && kill "$(cat "$pidf")" 2>/dev/null; then say "Stopped QEMU"; else say "Not running"; fi
+    rm -f "$pidf"
 }
 
 cmd_ssh() { ssh "${SSH_OPTS[@]}" -p "$PORT" root@127.0.0.1 "$@"; }
@@ -214,10 +243,12 @@ cmd_capture() {
     local scen=${1:?usage: qnx.sh capture <scenario> [seconds]} secs=${2:-3}
     local dest="$ROOT/traces/real/$scen"
     mkdir -p "$dest"
-    cmd_ssh "cd /data/kevin && ./capture.sh $scen $secs"
-    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:/data/kevin/$scen.jsonl" "$dest/trace.jsonl"
-    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:/data/kevin/$scen.txt" "$dest/trace.txt" 2>/dev/null || true
-    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:/data/kevin/$scen.kev" "$dest/trace.kev" 2>/dev/null || true
+    # Capture into RAM (/dev/shmem): /data on the QEMU image is only ~60 MB.
+    local w=/dev/shmem   # flat: no directories in shmem
+    cmd_ssh "cd $w && /data/kevin/capture.sh $scen $secs"
+    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:$w/$scen.jsonl" "$dest/trace.jsonl"
+    scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:$w/$scen.kev" "$dest/trace.kev" 2>/dev/null || true
+    cmd_ssh "rm -f $w/$scen.*"
     ls -l "$dest"
     echo "Next: kevin analyze $dest/trace.jsonl -c kevin.example.yaml"
 }
@@ -239,11 +270,12 @@ case "$sub" in
     build) cmd_build "$@" ;;
     image) cmd_image ;;
     qemu-args) cmd_qemu_args ;;
-    run) cmd_run ;;
+    run) cmd_run "$@" ;;
+    stop) cmd_stop ;;
     ssh) cmd_ssh "$@" ;;
     ssh-key) cmd_ssh_key ;;
     deploy) cmd_deploy "$@" ;;
     capture) cmd_capture "$@" ;;
     down) cmd_down ;;
-    *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -47,6 +47,7 @@ def inversion_trace(blocker: str = "SEM", boost: bool = False, mid_prio: int = 2
     b.block("M", "NANOSLEEP", 0)
     b.run("L", 0)
     wait, post = ("SyncSemWait", "SyncSemPost") if blocker == "SEM" else ("SyncMutexLock", "SyncMutexUnlock")
+    b.kcall("L", 50, wait, sync="s1")  # L takes it (uncontended; real QNX traces log this call too)
     # H wakes at 100 and preempts L
     b.ready("L", 100)
     b.run("H", 100)

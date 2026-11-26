@@ -19,6 +19,10 @@ static sem_t res;
 #endif
 
 static uint64_t t0;
+/* low releases high and mid right after it takes the resource. Timer offsets alone are not enough:
+ * on the QEMU target the clock tick wakes all three at the same instant (seen on the first real
+ * capture), so high would always win the race and the inversion would never happen. */
+static sem_t go_high, go_mid;
 
 static void *low(void *a)
 {
@@ -26,6 +30,8 @@ static void *low(void *a)
     for (uint64_t t = t0; ; t += 20000000) {
         sleep_until_ns(t);
         ACQ();
+        CHECK_NEG(sem_post(&go_high)); /* high preempts us and blocks on the resource */
+        CHECK_NEG(sem_post(&go_mid));  /* mid preempts us and hogs the CPU */
         burn_us(3000);
         REL();
     }
@@ -35,8 +41,8 @@ static void *low(void *a)
 static void *high(void *a)
 {
     (void)a;
-    for (uint64_t t = t0 + 500000; ; t += 20000000) {
-        sleep_until_ns(t);
+    for (;;) {
+        CHECK_NEG(sem_wait(&go_high));
         ACQ();
         burn_us(100);
         REL();
@@ -47,8 +53,8 @@ static void *high(void *a)
 static void *mid(void *a)
 {
     (void)a;
-    for (uint64_t t = t0 + 1000000; ; t += 20000000) {
-        sleep_until_ns(t);
+    for (;;) {
+        CHECK_NEG(sem_wait(&go_mid));
         burn_us(8000);
     }
     return NULL;
@@ -62,6 +68,8 @@ int main(void)
 #else
     CHECK_NEG(sem_init(&res, 0, 1));
 #endif
+    CHECK_NEG(sem_init(&go_high, 0, 0));
+    CHECK_NEG(sem_init(&go_mid, 0, 0));
     t0 = now_ns() + 10000000;
     start_rt("low", 10, low, NULL);
     start_rt("high", 40, high, NULL);
