@@ -1,8 +1,10 @@
 /*
  * safety_monitor: checks motor limits. Every 50 ms a timer pulse makes it query motor_server's
  * status with MsgSend(); it also answers "are these limits ok?" requests from motor_server.
- * Single-threaded on purpose: with `motor_server --bug msg-deadlock` the two servers can end up
- * SEND-blocked on each other.
+ * Single-threaded on purpose. With --bug msg-deadlock it also double-checks the motor state
+ * (MsgSend to motor_server) while handling motor_server's limits request: motor_server is
+ * REPLY-blocked on us at that moment, so both servers wait on each other forever.
+ *   safety_monitor [--bug <any>]   (only msg-deadlock changes anything)
  */
 #include <sys/dispatch.h>
 #include <sys/siginfo.h>
@@ -16,8 +18,9 @@ struct motor_msg {
     int32_t command;
 };
 
-int main(void)
+int main(int argc, char **argv)
 {
+    int cycle = argc > 2 && strcmp(argv[1], "--bug") == 0 && strcmp(argv[2], "msg-deadlock") == 0;
     name_self("safety_monitor", 45);
     name_attach_t *att = name_attach(NULL, "safety_monitor", 0);
     if (att == NULL) {
@@ -60,6 +63,16 @@ int main(void)
             continue;
         }
         burn_us(20);
+        if (cycle) {
+            if (motor == -1) {
+                motor = name_open("motor_server", 0);
+            }
+            if (motor != -1) {
+                struct motor_msg q = {.type = 2};
+                int status = 0;
+                CHECK_NEG(MsgSend(motor, &q, sizeof q, &status, sizeof status)); /* BUG: send-to-send */
+            }
+        }
         CHECK_NEG(MsgReply(rcvid, EOK, &verdict, sizeof verdict));
     }
 }

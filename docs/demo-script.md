@@ -1,7 +1,7 @@
 # Demo script (3 minutes)
 
-Everything below runs offline on the bundled synthetic traces (`kevin demo` builds them all). Swap in
-real captures from `target/scripts/capture.sh` once the QNX target is up. Each line says what to show
+Everything below runs offline. `kevin demo` builds the synthetic story; the same scenarios captured on
+real QNX 8.0 are in `traces/real/` (use them on screen: `kevin analyze traces/real/armctl-inversion ...`). Each line says what to show
 and what to say.
 
 ## Before recording
@@ -54,8 +54,9 @@ kevin check traces/armctl-fixed -c kevin.example.yaml --fail-on high; echo $?
 
 ## 5. Honest numbers (2:20–2:45)
 
-- Show: the eval table (precision/recall per detector) and the robustness table (events dropped at
-  random: precision stays 0.96 at 1% loss, because impossible state sequences become "unknown"
+- Show: the eval table on **13 real QNX 8.0 captures** (12/12 found, 0 false positives; the three
+  clean runs stay clean) and the robustness table (events dropped at
+  random: precision stays 0.98 at 1% loss, because impossible state sequences become "unknown"
   instead of guesses). Then the LLM-alone vs KEVIN table: the raw LLM gets a 1,200-event excerpt
   centred on the bug; KEVIN gets the whole trace and cites only real events.
 - Say: "The raw LLM guesses. KEVIN proves."

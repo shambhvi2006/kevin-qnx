@@ -82,8 +82,22 @@ def _cycle(f: Finding) -> str:
     )
 
 
+def _skipped(f: Finding) -> str:
+    m = f.metrics
+    ran = ", ".join(f"{p['thread']} ({p['us']} us)" for p in m.get("ran_instead", [])[:2])
+    who = f" Meanwhile the CPU ran {ran}." if ran else ""
+    return (
+        f"{f.threads[0]} must run every {m['period_us']} us (configured period), but it did not run "
+        f"at all for {m['longest_gap_us']} us: {m['skipped_periods']} period(s) were skipped in "
+        f"{m['gaps']} gap(s). Its activations weren't late, they never happened, e.g. because the "
+        f"event that wakes it was itself delayed.{who} Evidence: {_cite(f)}." + _cause(f)
+    )
+
+
 def _missed(f: Finding) -> str:
     m = f.metrics
+    if "skipped_periods" in m:
+        return _skipped(f)
     parts = []
     for b in m.get("blocked_on", []):
         who = f" waiting for {b['waiting_for']}" if b.get("waiting_for") else ""

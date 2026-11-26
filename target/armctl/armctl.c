@@ -26,6 +26,9 @@
 enum bug { BUG_NONE, BUG_INVERSION, BUG_MSG_DEADLOCK, BUG_JITTER, BUG_SLOW_IPC };
 
 static enum bug g_bug = BUG_NONE;
+/* One shared time base: each thread's phase is fixed relative to the others, whatever order they
+ * start in (logger must wake one tick before telemetry's heavy burst). */
+static uint64_t g_t0;
 static int g_chid = -1;
 static int g_self_coid = -1;
 static int g_motor_coid = -1;
@@ -63,7 +66,7 @@ static void log_append(const char *s)
 static void *sensor_reader(void *arg)
 {
     (void)arg;
-    uint64_t t = now_ns();
+    uint64_t t = g_t0;
     for (unsigned n = 1; g_running; n++) {
         t += 500000; /* 2 kHz */
         sleep_until_ns(t);
@@ -102,7 +105,7 @@ static void *control_loop(void *arg)
 static void *telemetry(void *arg)
 {
     (void)arg;
-    uint64_t t = now_ns();
+    uint64_t t = g_t0;
     for (unsigned n = 1; g_running; n++) {
         t += 10000000;
         sleep_until_ns(t);
@@ -115,13 +118,16 @@ static void *logger(void *arg)
 {
     (void)arg;
     char local[sizeof g_log_buf];
-    uint64_t t = now_ns() + 9850000;
+    /* Wake one 1 ms tick before telemetry's heavy burst (telemetry runs every 10 ms, heavy every
+     * 5th), so with the bug the semaphore is held when telemetry preempts. A sub-ms offset is not
+     * enough: on the QEMU target both would wake in the same tick and telemetry would win. */
+    uint64_t t = g_t0 + 9000000;
     while (g_running) {
         sleep_until_ns(t);
         t += 20000000;
         if (g_bug == BUG_INVERSION) {
             CHECK_NEG(sem_wait(&g_log_sem));
-            burn_us(300); /* BUG: slow write while holding the semaphore */
+            burn_us(1500); /* BUG: slow write while holding the semaphore */
             g_log_len = 0;
             CHECK_NEG(sem_post(&g_log_sem));
         } else {
@@ -139,7 +145,7 @@ static void *logger(void *arg)
 static void *diag_burst(void *arg)
 {
     (void)arg;
-    uint64_t t = now_ns() + 33100000;
+    uint64_t t = g_t0 + 33100000;
     while (g_running) {
         sleep_until_ns(t);
         t += 100000000;
@@ -174,7 +180,7 @@ int main(int argc, char **argv)
             return 2;
         }
     }
-    name_self("armctl_main", 60);
+    name_self("armctl_main", 10); /* setup + sleep only: not a real-time thread */
     CHECK_NEG(sem_init(&g_log_sem, 0, 1));
     mutex_init_proto(&g_log_lock, PTHREAD_PRIO_INHERIT);
 
@@ -184,6 +190,7 @@ int main(int argc, char **argv)
     CHECK_NEG(g_motor_coid = name_open("motor_server", 0));
 
     pthread_t th[5];
+    g_t0 = now_ns() + 5000000;
     th[0] = start_rt("sensor_reader", 30, sensor_reader, NULL);
     th[1] = start_rt("control_loop", 40, control_loop, NULL);
     th[2] = start_rt("telemetry", 20, telemetry, NULL);

@@ -48,6 +48,12 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
     tl = model.timeline
     per = cfg.get("periodic", {})
     servers = {t.server for t in model.ipc.txns if t.kind == "msg" and t.server}
+    # Deliveries QNX logs per receiving thread (COMM class): a thread woken mostly by messages or
+    # pulses is a server, not a periodic task (safety_monitor on the real capture: pulse-driven).
+    incoming: dict[str, int] = {}
+    for e in model.trace.events:
+        if e.cls == "COMM" and e.ev in ("REC_MESSAGE", "REC_PULSE"):
+            incoming[e.thread] = incoming.get(e.thread, 0) + 1
     out: list[Finding] = []
     for th in tl.threads():
         label = model.label(th)
@@ -58,8 +64,8 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
         if budget is None:
             if not act.periodic:
                 continue
-            if th in servers:
-                n_req = sum(1 for t in model.ipc.txns if t.server == th)
+            if th in servers or th in incoming:
+                n_req = max(sum(1 for t in model.ipc.txns if t.server == th), incoming.get(th, 0))
                 if n_req >= len(act.activations) // 2:
                     continue
         budget = budget or {}
@@ -87,6 +93,10 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
         }
 
         misses = [a for a in acts if a.response(tl.t_end) > deadline]
+        # An inferred deadline is a guess from the thread's own rhythm: one stray late activation
+        # is noise (on the QEMU target, timer coalescing), so ask for a repeated pattern.
+        if not configured and len(misses) < max(3, len(acts) // 200):
+            misses = []
         if misses:
             w = max(misses, key=lambda a: a.response(tl.t_end))
             resp = w.response(tl.t_end)
@@ -122,7 +132,61 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
                 )
             )
 
+        if "period_ms" in budget:
+            # Skipped periods: with a configured period, a gap of > 1.5 periods between two
+            # activations means whole periods passed without the thread running at all (real
+            # armctl-jitter: a priority-50 burst stalls sensor_reader, so control_loop's tick
+            # pulses never arrive; its activations aren't late, they are missing).
+            # Only gaps where other threads held the CPU for at least half the gap count: an idle
+            # CPU means the wake source simply didn't fire (on the QEMU target, coalesced timer
+            # ticks), which is not a scheduling bug.
+            seq = act.activations
+            gaps = []
+            for a, b in zip(seq, seq[1:], strict=False):
+                if a.uncertain or b.uncertain or b.t_wake - a.t_wake <= period * 3 // 2:
+                    continue
+                g0 = a.t_done if a.t_done is not None else a.t_wake
+                # ...and only threads at or above our priority took it from us
+                mine = tl.prio_at(th, g0) or 0
+                busy = sum(ns for r, ns, _ in runners_during(model, g0, b.t_wake, exclude={th})
+                           if (tl.prio_at(r, g0) or 0) >= mine)
+                if busy * 2 >= b.t_wake - g0:
+                    gaps.append((a, b))
+            if gaps:
+                a, b = max(gaps, key=lambda g: g[1].t_wake - g[0].t_wake)
+                t0 = a.t_done if a.t_done is not None else a.t_wake
+                gap = b.t_wake - a.t_wake
+                skipped_n = sum((y.t_wake - x.t_wake) // period - 1 for x, y in gaps)
+                runners = runners_during(model, t0, b.t_wake, exclude={th})
+                pre = [{"thread": model.label(r), "us": us(ns)} for r, ns, _ in runners[:3]]
+                ev = [i for _, _, idxs in runners[:2] for i in idxs[:1]]
+                out.append(
+                    Finding(
+                        kind="missed_deadline",
+                        severity="high",
+                        window=(a.t_wake, b.t_wake),
+                        threads=[label] + [p["thread"] for p in pre[:1] if p["thread"] != label],
+                        evidence=[i for i in (a.idx_done, *ev, b.idx_wake) if i is not None],
+                        metrics={
+                            **common,
+                            "skipped_periods": int(skipped_n),
+                            "longest_gap_us": us(gap),
+                            "gaps": len(gaps),
+                            "ran_instead": pre,
+                        },
+                        confidence=conf,
+                        fix_hints=_MISS_HINTS,
+                        title=f"Missed periods: {label} did not run for {ms(gap)} ms (period "
+                        f"{ms(period)} ms), {int(skipped_n)} period(s) skipped",
+                        occurrences=len(gaps),
+                        score=gap,
+                        occurrence_windows=[(x.t_wake, y.t_wake) for x, y in gaps],
+                    )
+                )
+
         late = [a for a in acts if a.latency is not None and a.latency > max_lat]
+        if "max_latency_ms" not in budget and len(late) < max(3, len(acts) // 200):
+            late = []
         if late:
             w = max(late, key=lambda a: a.latency or 0)
             lat = w.latency or 0

@@ -1,0 +1,8 @@
+# Real capture: QNX 8.0 (procnto-smp-instr) on QEMU aarch64 (TCG, 4 CPUs), scenario pinned to cpu0.
+# target/vm/qnx.sh capture zoo-starve 3
+scenario: zoo-starve
+source: real
+expected:
+  - kind: starvation
+    threads: [zoo_timing/bg_worker, zoo_timing/busy_loop]
+also_ok: [missed_deadline, jitter]

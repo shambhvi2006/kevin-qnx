@@ -47,8 +47,26 @@ def parse_owner(owner: object, default_pid: int) -> str | None:
         return None
 
 
+def decode_owner_raw(raw: object, waiter_pid: int, pids: set[int]) -> str | None:
+    """QNX 8.0 mutex ``__owner`` word (from the contending SyncMutexLock): bit 31 = waiters,
+    bits 16..30 = the owner's pid & 0x7fff, bits 0..15 = its tid. Checked on real captures
+    (pid 0xc5016 tid 2 -> 0x50160002; pid 0x1f00c tid 19 -> 0xf00c0013)."""
+    try:
+        v = int(str(raw), 0) & 0x7FFFFFFF
+    except ValueError:
+        return None
+    lo, tid = v >> 16, v & 0xFFFF
+    if tid == 0:
+        return None
+    if (waiter_pid & 0x7FFF) == lo:
+        return f"{waiter_pid}/{tid}"
+    match = [p for p in pids if (p & 0x7FFF) == lo]
+    return f"{match[0]}/{tid}" if len(match) == 1 else None
+
+
 class SyncIndex:
     def __init__(self, trace: Trace):
+        self._pids = {e.pid for e in trace.events if e.cls == "THREAD"}
         self._rel: dict[tuple[str, str], list[tuple[int, str, int]]] = {}
         for e in trace.events:
             if e.cls != "KER_CALL" or "sync" not in e.args:
@@ -81,6 +99,10 @@ class SyncIndex:
         owner = parse_owner(iv.args.get("owner"), pid)
         if owner and owner != iv.thread:
             return Holder(owner, "observed", [ev0], "owner recorded in trace")
+        if iv.state == "MUTEX" and "owner_raw" in iv.args:
+            owner = decode_owner_raw(iv.args["owner_raw"], pid, self._pids)
+            if owner and owner != iv.thread:
+                return Holder(owner, "observed", [ev0], "mutex owner word in the SyncMutexLock call")
         sync = iv.args.get("sync")
         if sync is None:
             return None

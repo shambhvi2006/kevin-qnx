@@ -31,7 +31,7 @@ from kevin.ingest import load_trace
 def evaluate(traces: Path, cfg: dict) -> tuple[dict, list[dict]]:
     per_kind: dict[str, dict[str, int]] = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
     rows = []
-    for lab in sorted(traces.glob("*/labels.yaml")):
+    for lab in sorted(traces.glob("**/labels.yaml")):  # traces/<s>/ (synthetic) and traces/real/<s>/
         labels = yaml.safe_load(lab.read_text()) or {}
         a = analyze(load_trace(lab.parent), cfg)
         bugs = [f for f in a.findings if f.severity != "info"]
@@ -54,7 +54,7 @@ def evaluate(traces: Path, cfg: dict) -> tuple[dict, list[dict]]:
             if i not in matched and f.kind not in allowed:
                 per_kind[f.kind]["fp"] += 1
                 fp += 1
-        rows.append({"scenario": lab.parent.name, "synthetic": bool(labels.get("synthetic")),
+        rows.append({"scenario": str(lab.parent.relative_to(traces)), "synthetic": bool(labels.get("synthetic")),
                      "expected": len(expected), "tp": tp, "fp": fp, "fn": fn,
                      "findings": ", ".join(sorted({f.kind for f in bugs})) or "-"})
     return per_kind, rows

@@ -19,6 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "max_ready_ms": 50,
     # slow IPC: default server reply budget
     "slow_ipc_us": 2000,
+    "slow_ipc_min_client_prio": 25,
     # period inference for threads without a configured period
     "periodic": {"min_activations": 20, "max_cv": 0.25},
     # interrupt entry -> IST thread running (per-IRQ overrides: irqs: {<n>: {max_latency_us}})

@@ -11,7 +11,7 @@ a C fix snippet, and `kevin diff` proves the fix worked.
 **Detectors decide, explanations only explain.** Every finding is produced by deterministic code
 from trace evidence; anything reconstructed rather than observed is marked `confidence: inferred`.
 
-## Status (Nov 25 2026)
+## Status (Nov 26 2026)
 
 | Piece | State |
 |---|---|
@@ -27,12 +27,13 @@ from trace evidence; anything reconstructed rather than observed is marked `conf
 | LLM-alone vs KEVIN benchmark (`eval/llm_baseline.py`) | ✅ harness; LLM column needs one run with `ANTHROPIC_API_KEY` |
 | `kevin live` (ssh / stdin / replay, rolling detectors, live page), `kevin ask`, IRQ latency, per-CPU view | ✅ host side, tested; live over ssh not yet tried on a target |
 | `kevin whatif` priority simulator (Tier 3, approximate, terminal + HTML) | ✅ unchanged replay reproduces all 17 sample traces |
-| Eval harness (`eval/run_eval.py`) | ✅ on **synthetic** traces only |
-| Target side: `kevin-export` (libtraceparser), `armctl`, bug zoo, `capture.sh` | ✍️ written, **not yet compiled on QNX** (no SDP on this machine yet); every unverified API detail is marked `TODO(verify)` |
+| Eval harness (`eval/run_eval.py`) | ✅ **13 real QNX 8.0 captures: 12/12 found, 0 false positives**, plus 17 synthetic |
+| Target side: `kevin-export` (libtraceparser), `armctl`, bug zoo, `capture.sh` | ✅ built with `qcc`, running on QNX 8.0 (QEMU aarch64 on a Mac: `target/vm/qnx.sh`, [setup](docs/setup-qnx-mac.md)); exporter calibrated against real traces |
 
-Until real captures exist, `traces/` holds **synthetic** traces from KEVIN's own priority-scheduler
-simulator (`host/kevin/synth/`), which models the same `armctl` system and bug zoo. They are labelled
-`synthetic: true` everywhere (trace header, `labels.yaml`, reports).
+`traces/real/` holds **real QNX 8.0 captures** (`procnto-smp-instr` on QEMU aarch64, 4 CPUs, each
+scenario pinned to cpu0), compressed as `trace.jsonl.gz`. `traces/<scenario>/` holds **synthetic**
+traces from KEVIN's own priority-scheduler simulator (`host/kevin/synth/`), labelled `synthetic: true`
+everywhere (trace header, `labels.yaml`, reports); `kevin demo` and the robustness eval use those.
 
 ## Quickstart (Mac or Linux, no QNX needed)
 
@@ -42,6 +43,7 @@ cd host && python3.12 -m venv .venv && source .venv/bin/activate && pip install 
 kevin demo --open                                    # the whole story: every report + an index page
 kevin synth --all --out traces                       # regenerate the synthetic traces
 kevin analyze traces/armctl-inversion -c kevin.example.yaml --html out/inversion.html
+kevin analyze traces/real/armctl-inversion -c kevin.example.yaml   # a real QNX 8.0 capture
 kevin diff traces/armctl-inversion traces/armctl-fixed -c kevin.example.yaml --html out/diff.html
 kevin check traces/armctl-fixed -c kevin.example.yaml --fail-on high   # exit 0 = pass
 kevin check traces/armctl-inversion -c kevin.example.yaml --junit out/junit.xml --summary out/summary.md
@@ -69,6 +71,29 @@ What `kevin analyze` says about the inversion trace:
 and `kevin diff` after the fix: `control_loop` worst response **8005 us → 216 us**, deadline misses
 **5 → 0**, `FIX VERIFIED`.
 
+## Eval on real QNX 8.0 captures (13 scenarios)
+
+Captured with `target/vm/qnx.sh capture <scenario> 3` on QNX 8.0 under QEMU, exported by `kevin-export`,
+each labelled with its ground truth (`traces/real/*/labels.yaml`). `python eval/run_eval.py traces/real`:
+
+| detector | TP | FP | FN | precision | recall |
+|---|---:|---:|---:|---:|---:|
+| deadlock | 1 | 0 | 0 | 1.00 | 1.00 |
+| jitter | 1 | 0 | 0 | 1.00 | 1.00 |
+| missed_deadline | 3 | 0 | 0 | 1.00 | 1.00 |
+| msg_deadlock | 2 | 0 | 0 | 1.00 | 1.00 |
+| priority_inversion | 2 | 0 | 0 | 1.00 | 1.00 |
+| slow_ipc | 2 | 0 | 0 | 1.00 | 1.00 |
+| starvation | 1 | 0 | 0 | 1.00 | 1.00 |
+| **all** | 12 | 0 | 0 | 1.00 | 1.00 |
+
+The three clean runs (`zoo-clean`, `zoo-inherit-ok`, `armctl-fixed`) report no bugs; `zoo-inherit-ok`
+reports the healthy priority inheritance as info. Honest caveats: 13 traces is small, every scenario
+was written by us, and QEMU's coarse timer meant several scenarios had to trigger their bug by a
+handshake rather than by timing (see the comments in `target/zoo/*.c`). The first real captures also
+corrected KEVIN in a dozen places (kernel-call encoding, mutex owner words, COMM message events, idle
+threads, signalling semaphores...): see CLAUDE.md §14. No interrupt-latency scenario has been captured yet.
+
 ## Eval (synthetic traces, 17 scenarios)
 
 | detector | TP | FP | FN | precision | recall |
@@ -84,8 +109,7 @@ and `kevin diff` after the fix: `control_loop` worst response **8005 us → 216 
 | **all** | 15 | 0 | 0 | 1.00 | 1.00 |
 
 These traces come from the same simulator the scenarios were designed in, so this table shows that the
-pipeline is wired correctly. It is **not** evidence of accuracy on real QNX captures. The real table
-replaces it once `target/scripts/capture.sh` has run on a QNX 8.0 target. Performance: 1.01 M events
+pipeline is wired correctly; the real-capture table above is the one that counts. Performance: 1.01 M events
 analysed in about 2.7 s on a laptop (target: under 10 s).
 
 ## Robustness: what happens when the trace loses events
@@ -99,10 +123,10 @@ timing claims are made across it, and reports say how many gaps there were.
 | events dropped | TP | FP | FN | precision | recall |
 |---:|---:|---:|---:|---:|---:|
 | 0% | 45 | 0 | 0 | 1.00 | 1.00 |
-| 1% | 44 | 2 | 1 | 0.96 | 0.98 |
-| 5% | 41 | 8 | 4 | 0.84 | 0.91 |
-| 10% | 39 | 15 | 6 | 0.72 | 0.87 |
-| 20% | 36 | 35 | 9 | 0.51 | 0.80 |
+| 1% | 44 | 1 | 1 | 0.98 | 0.98 |
+| 5% | 41 | 5 | 4 | 0.89 | 0.91 |
+| 10% | 39 | 9 | 6 | 0.81 | 0.87 |
+| 20% | 34 | 28 | 11 | 0.55 | 0.76 |
 
 Before this hardening, 1% loss already cut precision to 0.66. Remaining false positives at higher
 loss are near-threshold missed deadlines on threads whose period KEVIN had to infer.
@@ -126,7 +150,7 @@ See [docs/architecture.md](docs/architecture.md), the codelab
 host/kevin/      ingest, model, detectors, explain, diff, check, report, live, agent (ask),
                  sim (what-if), synth (simulator)
 target/          exporter (libtraceparser), armctl demo system, bug zoo, capture scripts
-traces/          small sample traces + labels.yaml (currently synthetic)
+traces/          synthetic sample traces + labels.yaml; traces/real/: real QNX 8.0 captures (.jsonl.gz)
 eval/            run_eval.py (precision/recall), llm_baseline.py (LLM alone vs KEVIN), results/
 examples/ci/     GitHub Actions workflow using `kevin check`
 tests/           pytest, synthetic fixtures, no QNX needed

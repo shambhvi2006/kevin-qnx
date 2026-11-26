@@ -1,0 +1,8 @@
+# Real capture: QNX 8.0 (procnto-smp-instr) on QEMU aarch64 (TCG, 4 CPUs), scenario pinned to cpu0.
+# target/vm/qnx.sh capture armctl-msg-deadlock 3
+scenario: armctl-msg-deadlock
+source: real
+expected:
+  - kind: msg_deadlock
+    threads: [motor_server/motor_server, safety_monitor/safety_monitor]
+also_ok: [missed_deadline]

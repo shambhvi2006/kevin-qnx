@@ -18,7 +18,7 @@ WAIT_ON_OTHER = frozenset({"MUTEX", "SEM", "CONDVAR", "SEND", "REPLY", "JOIN"})
 # States a thread can be woken from to start a new unit of work.
 WAKE_STATES = ("NANOSLEEP", "RECEIVE", "INTR", "SEM", "CONDVAR")
 
-_CAUSE_KEYS = ("sync", "owner", "coid", "chid", "server_pid", "server_tid", "target")
+_CAUSE_KEYS = ("sync", "owner", "owner_raw", "coid", "chid", "server_pid", "server_tid", "target")
 
 
 @dataclass(slots=True)

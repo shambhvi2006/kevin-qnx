@@ -10,7 +10,7 @@
 
 #define PULSE_GO (_PULSE_CODE_MINAVAIL + 1)
 
-static int serve(const char *me, const char *other, int prio, unsigned delay_us, unsigned go_ms)
+static int serve(const char *me, const char *other, int prio, unsigned delay_us, unsigned go_ms, int callback)
 {
     name_self(me, prio);
     name_attach_t *att = name_attach(NULL, me, 0);
@@ -28,8 +28,10 @@ static int serve(const char *me, const char *other, int prio, unsigned delay_us,
     SIGEV_PULSE_INIT(&ev, self, prio, PULSE_GO, 0);
     timer_t tid;
     CHECK_NEG(timer_create(CLOCK_MONOTONIC, &ev, &tid));
-    struct itimerspec its = {.it_value = {0, (long)go_ms * 1000000L}};
-    CHECK_NEG(timer_settime(tid, 0, &its, NULL));
+    if (go_ms > 0) {
+        struct itimerspec its = {.it_value = {(time_t)(go_ms / 1000), (long)(go_ms % 1000) * 1000000L}};
+        CHECK_NEG(timer_settime(tid, 0, &its, NULL));
+    }
     struct _pulse msg;
     int ok = 0;
     for (;;) {
@@ -43,6 +45,12 @@ static int serve(const char *me, const char *other, int prio, unsigned delay_us,
             continue;
         }
         burn_us(30);
+        if (callback) {
+            /* Ask the sender something before replying: it is REPLY-blocked on us, not receiving,
+             * so this MsgSend never completes. The send-to-send deadlock, independent of timing
+             * (two timer-driven sends never overlapped under QEMU's coarse tick). */
+            CHECK_NEG(MsgSend(peer, &ok, sizeof ok, &ok, sizeof ok));
+        }
         CHECK_NEG(MsgReply(rcvid, EOK, &ok, sizeof ok));
     }
 }
@@ -52,7 +60,7 @@ int main(void)
     pid_t child = fork();
     CHECK_NEG(child);
     if (child == 0) {
-        return serve("srv_b_main", "srv_a_main", 21, 10, 500);
+        return serve("srv_b_main", "srv_a_main", 21, 10, 0, 1);
     }
     int rc = 0;
     pid_t killer = fork();
@@ -63,7 +71,7 @@ int main(void)
         kill(getppid(), SIGTERM);
         return 0;
     }
-    rc = serve("srv_a_main", "srv_b_main", 20, 100, 500);
+    rc = serve("srv_a_main", "srv_b_main", 20, 100, 500, 0);
     (void)waitpid(child, NULL, 0);
     return rc;
 }

@@ -14,6 +14,8 @@ max_ready_ms: 50         # READY this long without running -> finding
 
 # --- slow IPC ---
 slow_ipc_us: 2000        # default MsgReceive -> MsgReply budget for every server
+slow_ipc_min_client_prio: 25  # ...applied only when the stalled client is real-time (above QNX
+                         # driver priorities); servers listed under servers: are always checked
 
 # --- interrupt latency: interrupt entry -> handler (IST) thread running ---
 irq_latency_us: 500      # default budget for every IRQ

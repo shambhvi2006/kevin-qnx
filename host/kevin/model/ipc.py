@@ -1,7 +1,10 @@
 """QNX message-passing transactions (MsgSend -> MsgReceive -> MsgReply) and the process graph.
 
-Sources, best first: kernel-call events (MsgSendv / MsgReceivev exit / MsgReplyv), then the
-``server_pid`` / ``server_tid`` args on THSEND / THREPLY state events.
+Sources, best first: the COMM class events QNX 8.0 logs for every message (checked on real
+captures: SND_MESSAGE = [rcvid, server pid] logged by the client, REC_MESSAGE = the same two words logged
+by the receiving server thread (matched on rcvid + server pid: it does not name the client), REPLY_MESSAGE = [client tid, client pid] logged by the
+replying server thread), then kernel-call events (MsgSendv / MsgReceivev exit / MsgReplyv), then
+the ``server_pid`` / ``server_tid`` args on THSEND / THREPLY state events.
 
 TODO(verify): which MsgReceivev exit args identify the client (rcvid -> pid/tid) in QNX 8.0
 wide-mode traces; the exporter is expected to emit ``client_pid`` / ``client_tid`` / ``rcvid``.
@@ -124,8 +127,36 @@ def build_ipc(trace: Trace) -> IpcModel:
         if txn.t_reply is None:
             txn.t_reply = t
 
+    def raw(a: dict, i: int) -> int | None:
+        r = a.get("raw")
+        return _int(r[i]) if isinstance(r, list) and len(r) > i else None
+
     for e in trace.events:
         th, a = e.thread, e.args
+        if e.cls == "COMM":
+            if e.ev == "SND_MESSAGE":
+                txn = open_.get(th)
+                if txn is None:  # no MsgSendv seen (e.g. the trace starts mid-call)
+                    txn = Txn(th, None, "msg", e.t_ns, e.idx)
+                    open_[th] = txn
+                    txns.append(txn)
+                txn.rcvid, txn.server_pid = raw(a, 0), raw(a, 1) or txn.server_pid
+            elif e.ev == "REC_MESSAGE":
+                rcvid = raw(a, 0)
+                cands = [t for t in open_.values() if t.server is None and t.t_recv is None
+                         and t.rcvid == rcvid and t.server_pid in (None, e.pid)]
+                if cands:
+                    txn = min(cands, key=lambda t: t.t_send)
+                    txn.server, txn.t_recv, txn.idx_recv, txn.server_pid = th, e.t_ns, e.idx, e.pid
+                    by_rcvid[(e.pid, rcvid or 0)] = txn
+            elif e.ev == "REPLY_MESSAGE":
+                ctid, cpid = raw(a, 0), raw(a, 1)
+                txn = open_.get(f"{cpid}/{ctid}")
+                if txn is not None and txn.t_reply is None:
+                    txn.t_reply, txn.idx_reply = e.t_ns, e.idx
+                    if txn.server is None:
+                        txn.server = th
+            continue
         if e.cls in ("KER_CALL", "KER_EXIT") and e.ev in KC_CONNECT:
             coid, spid = _int(a.get("coid")), _int(a.get("server_pid"))
             if coid is not None and spid is not None:
@@ -168,7 +199,7 @@ def build_ipc(trace: Trace) -> IpcModel:
             if txn is None:
                 cands = [t for t in open_.values() if t.server == th and t.t_reply is None]
                 txn = max(cands, key=lambda t: t.t_recv or 0) if cands else None
-            if txn is not None:
+            if txn is not None and txn.t_reply is None:
                 txn.t_reply, txn.idx_reply = e.t_ns, e.idx
         elif e.cls == "KER_EXIT" and e.ev in KC_SEND:
             txn = open_.pop(th, None)

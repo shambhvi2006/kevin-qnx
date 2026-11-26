@@ -1,0 +1,10 @@
+# Real capture: QNX 8.0 (procnto-smp-instr) on QEMU aarch64 (TCG, 4 CPUs), scenario pinned to cpu0.
+# target/vm/qnx.sh capture armctl-inversion 3
+scenario: armctl-inversion
+source: real
+expected:
+  - kind: priority_inversion
+    threads: [armctl/control_loop, armctl/logger, armctl/telemetry]
+  - kind: missed_deadline
+    threads: [armctl/control_loop]
+also_ok: [missed_deadline, jitter]

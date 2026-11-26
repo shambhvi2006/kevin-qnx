@@ -1,0 +1,191 @@
+"""Rules learned from the first real QNX 8.0 captures (traces/real/), as small fixtures."""
+
+from __future__ import annotations
+
+from fixtures import builder, findings_of, model_of
+from kevin.model.sync import decode_owner_raw
+from kevin.synth.builder import TraceBuilder
+
+# -- mutex owner word -------------------------------------------------------------------------
+
+def test_owner_word_decodes_to_pid_and_tid():
+    # values seen on real captures
+    assert decode_owner_raw("0x50160002", 0xC5016, {0xC5016, 1}) == f"{0xC5016}/2"
+    assert decode_owner_raw("0xf00c0013", 0x1F00C, set()) == f"{0x1F00C}/19"  # waiters bit set
+
+
+def test_owner_word_from_another_process_needs_a_unique_pid():
+    assert decode_owner_raw("0x00070003", 500, {0x10007}) == f"{0x10007}/3"
+    assert decode_owner_raw("0x00070003", 500, {0x10007, 0x20007}) is None  # ambiguous: no guess
+    assert decode_owner_raw("0x00070000", 500, {0x10007}) is None  # tid 0 is not a thread
+    assert decode_owner_raw("garbage", 500, set()) is None
+
+
+def test_lock_deadlock_found_from_owner_words_alone():
+    """Uncontended QNX mutex locks never enter the kernel: the only owner information is the
+    __owner word in the contending SyncMutexLock (zoo-abba on the real target)."""
+    b = builder()
+    a, c = b.thread("A", 20), b.thread("B", 21)
+    pid = b.pid("A")
+    b.run("A", 0)
+    b.kcall("A", 10, "SyncMutexLock", sync="0x10", owner_raw=hex(((pid & 0x7FFF) << 16) | int(c.split("/")[1])))
+    b.block("A", "MUTEX", 10)
+    b.run("B", 10)
+    b.kcall("B", 20, "SyncMutexLock", sync="0x28", owner_raw=hex(((pid & 0x7FFF) << 16) | int(a.split("/")[1])))
+    b.block("B", "MUTEX", 20)
+    fs = findings_of(b.build(end_us=200_000), {"deadlock"})
+    assert len(fs) == 1 and fs[0].confidence == "observed"
+
+
+# -- message passing from COMM events --------------------------------------------------------
+
+def _comm_txn(b: TraceBuilder, client: str, server: str, t: float, reply_after: float, rcvid: int = 1) -> None:
+    spid = b.pid(server)
+    b.kcall(client, t, "MsgSendv", coid=0x40000001)
+    b.emit(t, client, "COMM", "SND_MESSAGE", raw=[hex(rcvid), hex(spid)])
+    b.block(client, "REPLY", t)
+    b.run(server, t)
+    b.emit(t, server, "COMM", "REC_MESSAGE", raw=[hex(rcvid), hex(spid)])  # server pid, not client
+    ctid = int(b.key(client).split("/")[1])
+    b.emit(t + reply_after, server, "COMM", "REPLY_MESSAGE", raw=[hex(ctid), hex(b.pid(client))])
+    b.block(server, "RECEIVE", t + reply_after)
+    b.run(client, t + reply_after)
+
+
+def test_comm_events_give_server_latency_across_processes():
+    b = builder()
+    b.thread("client", 30, proc="app")
+    b.thread("server", 25, proc="srv")
+    b.block("server", "RECEIVE", 0)
+    b.run("client", 0)
+    _comm_txn(b, "client", "server", 100, 5000)
+    m = model_of(b.build(end_us=20_000))
+    (t,) = [t for t in m.ipc.txns if t.kind == "msg"]
+    assert t.server == b.key("server") and t.server_latency == 5_000_000
+
+
+def test_slow_reply_to_a_normal_priority_client_is_not_reported_by_default():
+    b = builder()
+    b.thread("shell", 10, proc="sh")
+    b.thread("server", 25, proc="srv")
+    b.block("server", "RECEIVE", 0)
+    b.run("shell", 0)
+    _comm_txn(b, "shell", "server", 100, 5000)
+    tr = b.build(end_us=20_000)
+    assert findings_of(tr, {"slow_ipc"}) == []
+    # ...but it is when that server has its own budget
+    assert len(findings_of(tr, {"slow_ipc"}, servers={"srv": {"max_reply_ms": 1}})) == 1
+
+
+def test_slow_reply_to_a_real_time_client_is_reported():
+    b = builder()
+    b.thread("client", 30, proc="app")
+    b.thread("server", 25, proc="srv")
+    b.block("server", "RECEIVE", 0)
+    b.run("client", 0)
+    _comm_txn(b, "client", "server", 100, 5000)
+    assert len(findings_of(b.build(end_us=20_000), {"slow_ipc"})) == 1
+
+
+# -- periodic threads -------------------------------------------------------------------------
+
+def _periodic(b: TraceBuilder, name: str, period_us: int, n: int, skip: set[int], hog: str | None = None) -> None:
+    for k in range(n):
+        t = k * period_us
+        if k in skip:
+            if hog:
+                b.run(hog, t)
+                b.block(hog, "NANOSLEEP", t + period_us - 10)
+            continue
+        b.run(name, t)
+        b.block(name, "RECEIVE", t + 50)
+
+
+def test_skipped_periods_with_a_higher_priority_hog_are_a_missed_deadline():
+    b = builder()
+    b.thread("ctl", 40)
+    b.thread("burst", 50)
+    b.block("burst", "NANOSLEEP", 0)
+    _periodic(b, "ctl", 1000, 60, skip={20, 21, 22, 23}, hog="burst")
+    fs = findings_of(b.build(end_us=61_000), {"missed_deadline"}, threads={"ctl": {"period_ms": 1.0}})
+    assert len(fs) == 1 and fs[0].metrics["skipped_periods"] == 4
+    assert fs[0].threads == ["app/ctl", "app/burst"]
+
+
+def test_skipped_periods_on_an_idle_cpu_are_not_a_bug():
+    """The wake source just didn't fire (coalesced timer ticks on QEMU): nothing took the CPU."""
+    b = builder()
+    b.thread("ctl", 40)
+    _periodic(b, "ctl", 1000, 60, skip={20, 21, 22, 23})
+    assert findings_of(b.build(end_us=61_000), {"missed_deadline"}, threads={"ctl": {"period_ms": 1.0}}) == []
+
+
+def test_skipped_periods_while_a_lower_priority_thread_uses_the_idle_cpu_are_not_a_bug():
+    b = builder()
+    b.thread("ctl", 40)
+    b.thread("bg", 20)
+    b.block("bg", "NANOSLEEP", 0)
+    _periodic(b, "ctl", 1000, 60, skip={20, 21, 22, 23}, hog="bg")
+    assert findings_of(b.build(end_us=61_000), {"missed_deadline"}, threads={"ctl": {"period_ms": 1.0}}) == []
+
+
+def test_one_stray_late_activation_with_an_inferred_period_is_noise():
+    b = builder()
+    b.thread("t", 30)
+    for k in range(400):
+        if k == 201:
+            continue  # activation 200 ran 1.5 ms into this period's slot
+        t = k * 1000
+        b.run("t", t)
+        b.block("t", "NANOSLEEP", t + (1500 if k == 200 else 100))
+    assert findings_of(b.build(end_us=401_000), {"missed_deadline", "jitter"}) == []
+
+
+def test_pulse_driven_thread_is_a_server_not_a_periodic_task():
+    b = builder()
+    b.thread("mon", 45)
+    for k in range(100):
+        if k % 10 == 1:
+            continue  # the slow request before ran into this slot
+        t = k * 1000
+        b.run("mon", t)
+        b.emit(t, "mon", "COMM", "REC_PULSE", raw=["0x0", "0x1"])
+        b.block("mon", "RECEIVE", t + (1500 if k % 10 == 0 else 50))
+    tr = b.build(end_us=101_000)
+    assert findings_of(tr, {"missed_deadline", "jitter"}) == []
+
+
+# -- timeline rules from real traces ----------------------------------------------------------
+
+def test_relogged_running_and_idle_threads_are_not_lost_events():
+    b = builder()
+    b.thread("w", 10)
+    b.process("procnto-smp-instr", pid=1)
+    b.thread("idle", 0, proc="procnto-smp-instr", tid=1)
+    b.run("idle", 0)
+    b.run("w", 100)
+    b.run("w", 150)  # QNX re-logs a re-dispatch
+    b.block("w", "NANOSLEEP", 300)
+    b.run("idle", 300)  # the idle thread never logs READY
+    b.run("w", 1000)
+    b.block("w", "NANOSLEEP", 1100)
+    b.run("idle", 1100)
+    m = model_of(b.build(end_us=2000))
+    assert not any(iv.state == "UNKNOWN" for ivs in m.timeline.intervals.values() for iv in ivs)
+    assert "1/1" not in m.timeline.intervals  # idle time is idle, not a thread's work
+    assert [iv.state for iv in m.timeline.intervals[b.key("w")]][:2] == ["RUNNING", "NANOSLEEP"]
+
+
+def test_real_captures_load_from_jsonl_gz(tmp_path):
+    import gzip
+
+    from kevin.ingest import load_trace, write_jsonl
+
+    b = builder()
+    b.thread("w", 10)
+    b.run("w", 0)
+    tr = b.build(end_us=100)
+    with gzip.open(tmp_path / "trace.jsonl.gz", "wt", encoding="utf-8") as fh:
+        write_jsonl(tr, fh)
+    back = load_trace(tmp_path)  # a directory finds trace.jsonl.gz
+    assert len(back.events) == len(tr.events) and back.names == tr.names
