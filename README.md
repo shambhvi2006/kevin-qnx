@@ -98,7 +98,7 @@ The clean runs (`zoo-clean`, `zoo-inherit-ok`, `zoo-irq-ok`, `armctl-fixed`) rep
 `zoo-inherit-ok` reports the healthy priority inheritance as info. Two scenarios were also captured
 **unpinned on 4 CPUs** (`*-smp`): there `low` can run on a free CPU, so KEVIN correctly reports no
 inversion (it only counts time when every CPU `low` may use is busy with higher-priority work), while
-`armctl` on 4 CPUs misses deadlines as `control_loop` migrates (7,000 migrations in 3 s). Honest caveats: 13 traces is small, every scenario
+`armctl` on 4 CPUs misses deadlines as `control_loop` migrates (7,000 migrations in 3 s). Honest caveats: 17 traces is small, every scenario
 was written by us, and QEMU's coarse timer meant several scenarios had to trigger their bug by a
 handshake rather than by timing (see the comments in `target/zoo/*.c`). The first real captures also
 corrected KEVIN in a dozen places (kernel-call encoding, mutex owner words, COMM message events, idle
