@@ -123,12 +123,16 @@ timing claims are made across it, and reports say how many gaps there were.
 | events dropped | TP | FP | FN | precision | recall |
 |---:|---:|---:|---:|---:|---:|
 | 0% | 45 | 0 | 0 | 1.00 | 1.00 |
-| 1% | 44 | 1 | 1 | 0.98 | 0.98 |
-| 5% | 41 | 5 | 4 | 0.89 | 0.91 |
-| 10% | 39 | 9 | 6 | 0.81 | 0.87 |
-| 20% | 34 | 28 | 11 | 0.55 | 0.76 |
+| 1% | 44 | 2 | 1 | 0.96 | 0.98 |
+| 5% | 41 | 8 | 4 | 0.84 | 0.91 |
+| 10% | 39 | 12 | 6 | 0.76 | 0.87 |
+| 20% | 34 | 29 | 11 | 0.54 | 0.76 |
 
-Before this hardening, 1% loss already cut precision to 0.66. Remaining false positives at higher
+Before this hardening, 1% loss already cut precision to 0.66. The rules were then calibrated on real
+QNX 8.0 traces, which do several things that look impossible but are not (a re-logged RUNNING, a
+READY logged a few us after its preemptor, requeues and CPU moves right after a kernel call, idle
+threads that never log READY): real captures went from 40-58 "unknown" gaps to 7-17, with every
+real finding unchanged. Remaining false positives at higher
 loss are near-threshold missed deadlines on threads whose period KEVIN had to infer.
 
 ## How it works

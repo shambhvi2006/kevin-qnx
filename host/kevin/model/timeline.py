@@ -97,7 +97,11 @@ def build_timeline(trace: Trace) -> Timeline:
       idle CPU would have run it, so it really blocked at some unseen point and its RUNNING stretch
       is UNKNOWN.
 
-    Two things real QNX 8.0 traces do that are *not* lost events (seen on the first real capture):
+    Things real QNX 8.0 traces do that are *not* lost events (seen on real captures):
+
+    * a preempted thread's READY logged a few us after its preemptor's RUNNING;
+    * RUNNING -> READY -> RUNNING with its CPU otherwise idle, right after the thread's own kernel
+      call or message (or a quick move to another CPU): a requeue or a migration;
 
     * THRUNNING re-logged for a thread already RUNNING on the same CPU (a re-dispatch): merged;
     * the kernel's per-CPU idle threads (procnto, pid 1, priority 0) never log READY when
@@ -111,6 +115,7 @@ def build_timeline(trace: Trace) -> Timeline:
     on_cpu: dict[int, str] = {}
     last_prio: dict[str, int] = {}
     last_kcall: dict[str, Any] = {}
+    kc_times: dict[str, list[int]] = {}
 
     for e in trace.events:
         th = e.thread
@@ -119,8 +124,10 @@ def build_timeline(trace: Trace) -> Timeline:
             cur = open_.get(th)
             if cur is not None and (cur.max_prio is None or e.prio > cur.max_prio):
                 cur.max_prio = e.prio
-        if e.cls == "KER_CALL":
-            last_kcall[th] = e
+        if e.cls in ("KER_CALL", "KER_EXIT", "COMM"):
+            kc_times.setdefault(th, []).append(e.t_ns)  # proof the thread was executing then
+            if e.cls == "KER_CALL":
+                last_kcall[th] = e
             continue
         if e.cls != "THREAD" or not e.ev.startswith("TH"):
             continue
@@ -175,11 +182,28 @@ def build_timeline(trace: Trace) -> Timeline:
     for th, ivs in out.items():
         ivs.sort(key=lambda iv: (iv.t0, iv.idx))
         out[th] = [iv for iv in ivs if not (iv.state == UNKNOWN and iv.t1 <= iv.t0)]
-    _mark_lost(out)
+    _mark_lost(out, kc_times)
     return Timeline(out, trace.t_start, t_end)
 
 
-def _mark_lost(out: dict[str, list[Interval]]) -> None:
+_LATE_READY_NS = 20_000   # QNX may log a preempted thread's READY this long after the preemptor ran
+_REQUEUE_NS = 100_000     # evidence window: the thread's own kernel call / message this close before
+_REQUEUE_MAX_NS = 1_000_000  # ...and back RUNNING within this: a requeue (or migration), not loss
+
+
+def _mark_lost(out: dict[str, list[Interval]], kc_times: dict[str, list[int]] | None = None) -> None:
+    # Real QNX 8.0 logs a preempted thread's READY a few us *after* the preemptor's RUNNING: the
+    # short UNKNOWN the overlap rule left in between is that READY, not lost events.
+    for th, ivs in out.items():
+        merged: list[Interval] = []
+        for iv in ivs:
+            if (merged and merged[-1].state == UNKNOWN and merged[-1].args.get("lost_events")
+                    and iv.state == "READY" and merged[-1].t1 - merged[-1].t0 <= _LATE_READY_NS):
+                u = merged.pop()
+                iv = Interval(th, "READY", u.t0, iv.t1, iv.prio, iv.max_prio, iv.cpu, iv.idx,
+                              iv.args, iv.cause_idx)
+            merged.append(iv)
+        out[th] = merged
     for ivs in out.values():  # same state twice in a row, same priority
         for a, b in zip(ivs, ivs[1:], strict=False):
             # (a priority change re-logs the same state with a new priority: that one is legal)
@@ -196,9 +220,21 @@ def _mark_lost(out: dict[str, list[Interval]]) -> None:
     keys = {c: [r[0] for r in v] for c, v in starts.items()}
     longest = {c: max((t1 - t0 for t0, t1, _ in v), default=0) for c, v in starts.items()}
     for th, ivs in out.items():
-        for r, q in zip(ivs, ivs[1:], strict=False):
+        for k, (r, q) in enumerate(zip(ivs, ivs[1:], strict=False)):
             if r.state != "RUNNING" or q.state != "READY":
                 continue
+            nxt = ivs[k + 2] if k + 2 < len(ivs) else None
+            if nxt is not None and nxt.state == "RUNNING" and q.t1 - q.t0 <= _REQUEUE_MAX_NS:
+                # RUNNING -> READY -> RUNNING right after the thread's own kernel call or message
+                # (COMM): a requeue on the same CPU or a move to another CPU (SMP), normal on real
+                # QNX 8.0. That activity is the proof it really was running; without it, the same
+                # shape is a lost sleep (it blocked, and the block and wake events were dropped).
+                if nxt.cpu != r.cpu and q.t1 - q.t0 <= _REQUEUE_NS:
+                    continue  # moved to another CPU: a dropped sleep can't fake that
+                kt = (kc_times or {}).get(th, [])
+                j = bisect_right(kt, q.t0) - 1
+                if j >= 0 and q.t0 - kt[j] <= _REQUEUE_NS:
+                    continue
             # (a zero-length READY with nobody else running is a wake while running: impossible; the
             # one legal case, sched_yield() with nobody to yield to, only loses timing data)
             lst, ks = starts.get(r.cpu, []), keys.get(r.cpu, [])

@@ -236,3 +236,31 @@ def test_late_ist_on_a_shared_irq_is_an_irq_latency_finding():
     fs = findings_of(_ist_trace(50).build(end_us=12_000), {"irq_latency"})
     assert len(fs) == 1 and fs[0].metrics["irq"] == 79
     assert fs[0].threads[:2] == ["app/irq_handler", "app/dsp"]
+
+
+def test_requeue_right_after_a_kernel_call_is_not_lost_events():
+    """Real QNX: RUNNING -> READY -> RUNNING on an otherwise idle CPU right after the thread's own
+    kernel call (a requeue). Without that call, the same shape is a lost sleep (test_lost_events)."""
+    b = builder()
+    b.thread("t", 10)
+    b.run("t", 0)
+    b.kcall("t", 980, "MsgSendPulse")
+    b.ready("t", 1000)
+    b.run("t", 1006)
+    b.block("t", "NANOSLEEP", 1050)
+    m = model_of(b.build(end_us=1100))
+    assert [iv.state for iv in m.timeline.intervals[b.key("t")]][:3] == ["RUNNING", "READY", "RUNNING"]
+
+
+def test_late_logged_ready_after_a_preemption_is_not_lost_events():
+    b = builder()
+    b.thread("L", 10)
+    b.thread("H", 30)
+    b.block("H", "NANOSLEEP", 0)
+    b.run("L", 0)
+    b.run("H", 500)   # QNX logs the preemptor first...
+    b.ready("L", 504)  # ...and L's READY 4 us later
+    b.block("H", "NANOSLEEP", 600)
+    b.run("L", 600)
+    m = model_of(b.build(end_us=700))
+    assert "UNKNOWN" not in [iv.state for iv in m.timeline.intervals[b.key("L")]]
