@@ -111,7 +111,9 @@ cmd_install_sdp() {
         set -e
         if [ ! -x '$qsc' ]; then
             echo '==> Installing QNX Software Center (Linux) into ~/qnx-linux'
-            sh '$run' --nox11 -- --target '$HOME/qnx-linux' --disable-auto-start
+            # The installer's own cleanup can exit non-zero ('Signal caught') after a good install.
+            sh '$run' --nox11 -- --target '$HOME/qnx-linux' --disable-auto-start || true
+            [ -x '$qsc' ] || { echo 'QNX Software Center did not install' >&2; exit 1; }
         fi
         read -r -p 'myQNX email: ' U
         read -r -s -p 'myQNX password: ' P; echo
