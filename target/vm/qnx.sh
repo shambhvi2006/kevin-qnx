@@ -7,6 +7,7 @@
 #   target/vm/qnx.sh install-sdp <file.run> install QSC (Linux) in the container, then SDP 8.0
 #   target/vm/qnx.sh shell                  interactive shell in the container, SDP env sourced
 #   target/vm/qnx.sh exec <cmd...>          run a command in the container, SDP env sourced
+#   target/vm/qnx.sh install-pkg [ids]      install extra QNX packages (default: QEMU virt + virtio)
 #   target/vm/qnx.sh build [ARCH]           make -C target (default aarch64le)
 #   target/vm/qnx.sh image                  mkqnximage: a QEMU aarch64le target image
 #   target/vm/qnx.sh qemu-args              show how mkqnximage itself would launch QEMU
@@ -31,7 +32,8 @@ PORT=${KEVIN_SSH_PORT:-2222}
 ACCEL=${KEVIN_ACCEL:-hvf}
 SMP=${KEVIN_SMP:-4}
 MEM=${KEVIN_MEM:-2048}
-SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+KEY="$HOME/.ssh/kevin_qnx_ed25519"   # dedicated key baked into the image for root login
+SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -126,6 +128,23 @@ cmd_install_sdp() {
     "
 }
 
+# Packages mkqnximage needs for a QEMU aarch64 image that the SDP baseline doesn't include.
+QEMU_PKGS=com.qnx.qnx800.target.qemuvirt,com.qnx.qnx800.target.driver.virtio,com.qnx.qnx800.target.driver.virtio.devb,com.qnx.qnx800.target.driver.virtio.devc,com.qnx.qnx800.target.driver.virtio.startup,com.qnx.qnx800.target.net.devsvirtio
+
+cmd_install_pkg() {
+    # Install extra QNX packages (default: the QEMU virt set). Asks for your myQNX login.
+    local pkgs=${1:-$QEMU_PKGS}
+    local qsc="$HOME/qnx-linux/qnxsoftwarecenter/qnxsoftwarecenter_clt"
+    [ -t 0 ] || die "run this in your own terminal: it asks for your myQNX login"
+    docker exec -it -w "$HOME" "$CTR" bash -c "
+        set -e
+        read -r -p 'myQNX email: ' U
+        read -r -s -p 'myQNX password: ' P; echo
+        '$qsc' -myqnx.user \"\$U\" -myqnx.password \"\$P\" -destination '$SDP' -installPackage '$pkgs'
+        echo '==> Done. Next: target/vm/qnx.sh image'
+    "
+}
+
 cmd_build() {
     local arch=${1:-aarch64le}
     in_ctr "make -C target ARCH=$arch"
@@ -136,7 +155,9 @@ cmd_image() {
     mkdir -p "$IMG"
     say "mkqnximage --type=qemu --arch=aarch64le in $IMG (first build takes a while)"
     # Options per the QNX 8.0 Utilities Reference (mkqnximage). --build forces a (re)build.
-    in_ctr "cd '$IMG' && mkqnximage --type=qemu --arch=aarch64le --hostname=kevin-qnx --build"
+    [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C kevin-qnx -f "$KEY"
+    in_ctr "cd '$IMG' && mkqnximage --type=qemu --arch=aarch64le --hostname=kevin-qnx --cpu=4 \
+        --ssh-ident='$KEY.pub' --noprompt --build"
     ls -l "$IMG/output"
 }
 
@@ -173,12 +194,12 @@ cmd_run() {
 cmd_ssh() { ssh "${SSH_OPTS[@]}" -p "$PORT" root@127.0.0.1 "$@"; }
 
 cmd_ssh_key() {
-    local key="$HOME/.ssh/id_ed25519"
-    [ -f "$key.pub" ] || ssh-keygen -t ed25519 -N '' -f "$key"
-    say "Installing $key.pub for root on the target (mkqnximage images: root's password is 'root')"
-    ssh "${SSH_OPTS[@]}" -p "$PORT" root@127.0.0.1 \
+    # Only needed for an image built without --ssh-ident (qnx.sh image bakes $KEY in).
+    [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C kevin-qnx -f "$KEY"
+    say "Installing $KEY.pub for root on the target (mkqnximage images: root's password is 'root')"
+    ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p "$PORT" root@127.0.0.1 \
         'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' \
-        < "$key.pub"
+        < "$KEY.pub"
 }
 
 cmd_deploy() {
@@ -214,6 +235,7 @@ case "$sub" in
     shell) in_ctr 'exec bash' ;;
     exec) [ $# -gt 0 ] || die "usage: qnx.sh exec <cmd...>"; in_ctr "$*" ;;
     install-sdp) cmd_install_sdp "$@" ;;
+    install-pkg) cmd_install_pkg "$@" ;;
     build) cmd_build "$@" ;;
     image) cmd_image ;;
     qemu-args) cmd_qemu_args ;;
@@ -223,5 +245,5 @@ case "$sub" in
     deploy) cmd_deploy "$@" ;;
     capture) cmd_capture "$@" ;;
     down) cmd_down ;;
-    *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -62,6 +62,7 @@ target/vm/qnx.sh build            # make -C target ARCH=aarch64le → target/bui
 ## 4. Make and boot the target image
 
 ```bash
+target/vm/qnx.sh install-pkg # once: QEMU virt startup + virtio drivers (asks for your myQNX login)
 target/vm/qnx.sh image       # mkqnximage --type=qemu --arch=aarch64le in target/vm/image/
 target/vm/qnx.sh qemu-args   # shows how mkqnximage would launch QEMU on Linux (to compare)
 target/vm/qnx.sh run         # boots it in this terminal; Ctrl-A x quits
