@@ -11,6 +11,41 @@ a C fix snippet, and `kevin diff` proves the fix worked.
 **Detectors decide, explanations only explain.** Every finding is produced by deterministic code
 from trace evidence; anything reconstructed rather than observed is marked `confidence: inferred`.
 
+<p align="center"><img src="docs/img/terminal-analyze.svg" alt="kevin analyze on a real QNX 8.0 trace finds a priority inversion; kevin diff proves the fix" width="900"></p>
+
+Everything on this page comes from **real QNX 8.0 traces** (QNX 8.0 in QEMU on a Mac, captured with
+`tracelogger`), not mock-ups: 108,000 kernel events from 149 threads, and KEVIN points at the one
+semaphore that makes a robot-arm controller miss its 1 ms deadline.
+
+## What it looks like
+
+**One self-contained HTML report per trace** (no CDN, works offline and as a CI artifact): findings
+on the left, a swimlane timeline zoomed to the selected finding (red = blocked on the semaphore,
+amber = ready but not running, green = running, ▼ = cited evidence), the plain-English explanation
+with clickable event numbers, the evidence table and a C fix.
+
+![KEVIN HTML report on a real priority inversion](docs/img/report-inversion.png)
+
+<table>
+<tr>
+<td width="50%"><b>QNX message-passing deadlock</b>: the IPC map draws the
+<code>MsgSend</code> cycle between two servers in red (6 of 27 processes shown: the ones in findings
+and their busiest partners).<br><img src="docs/img/ipc-map-deadlock.png" alt="IPC map with a red send-to-send deadlock cycle"></td>
+<td width="50%"><b>Proof the fix worked</b>: <code>kevin diff</code> on the real before/after
+captures, worst response 8,141 → 516 us, deadline misses 23 → 0.<br><img src="docs/img/diff-fix-verified.png" alt="kevin diff: fix verified"></td>
+</tr>
+<tr>
+<td colspan="2"><b>Interrupt latency</b>: QNX 8.0 has no ISRs, only interrupt service threads.
+KEVIN learns which thread serves which IRQ and flags the one a CPU-heavy worker made late
+(2.08 ms on the shared disk IRQ), while the driver's own handler on the same IRQ stays fast.<br>
+<img src="docs/img/interrupts.png" alt="Per-IRQ handler latency table with histograms"></td>
+</tr>
+</table>
+
+**Live**: stream a running target's kernel events and see the bug reported while it happens.
+
+<p align="center"><img src="docs/img/terminal-live.svg" alt="kevin live reports a priority inversion on a running QNX target" width="900"></p>
+
 ## Status (Nov 26 2026)
 
 | Piece | State |

@@ -36,7 +36,13 @@
   const ctx = canvas.getContext("2d");
   const tip = document.getElementById("tip");
   const LABEL_W = 210, LANE_H = 26, AXIS_H = 26, PAD = 6;
-  const lanes = D.lanes;
+  // A real system has 100+ threads: show the ones a finding names (in recorded order), with a
+  // toolbar button for the rest. Small traces show every lane.
+  const focus = new Set(D.findings.flatMap((f) => f.threads));
+  let showAll = D.lanes.length <= 30 || !focus.size;
+  let lanes = [];
+  const pickLanes = () => { lanes = showAll ? D.lanes : D.lanes.filter((l) => focus.has(l.label)); };
+  pickLanes();
   const tEnd = sm.duration_ms * 1000;
   let view = { t0: 0, t1: Math.max(tEnd, 1) };
   let selected = -1;
@@ -174,6 +180,13 @@
   document.getElementById("zoomin").onclick = () => zoomBy(0.5);
   document.getElementById("zoomout").onclick = () => zoomBy(2);
   document.getElementById("reset").onclick = () => zoomTo(0, tEnd);
+  if (D.lanes.length > 30 && focus.size) {
+    const btn = document.createElement("button");
+    const label = () => { btn.textContent = showAll ? `Only threads in findings (${focus.size})` : `Show all ${D.lanes.length} threads`; };
+    label();
+    btn.onclick = () => { showAll = !showAll; pickLanes(); label(); resize(); };
+    document.getElementById("reset").after(btn);
+  }
 
   // ---------- findings ----------
   const list = document.getElementById("findings");
@@ -259,16 +272,18 @@
     document.getElementById("irqsec").hidden = false;
     const budget = {};
     D.findings.filter((f) => f.kind === "irq_latency").forEach((f) => { budget[f.metrics.irq] = f.metrics.budget_us; });
-    const late = new Set(Object.keys(budget).map(Number));
+    // per row (an IRQ can have several handler threads): late only if this handler's own worst case
+    // is over the IRQ's budget
+    const late = (q) => budget[q.irq] != null && (q.latency_max_us ?? 0) > budget[q.irq];
     const hist = (q) => {
       const max = Math.log1p(Math.max(1, ...q.hist));  // log scale: rare late samples stay visible
       const lbl = q.hist_edges_us.map((e) => "<" + (e >= 1000 ? e / 1000 + "ms" : e + "us")).concat(["≥" + q.hist_edges_us.at(-1) / 1000 + "ms"]);
       return `<div class="hist" title="entry → handler running: count per bucket (log scale)">` + q.hist.map((n, i) =>
-        `<div><i class="${late.has(q.irq) && (i ? q.hist_edges_us[i - 1] : 0) >= budget[q.irq] ? "late" : ""}" style="height:${(Math.log1p(n) / max) * 32}px" title="${lbl[i]}: ${n}"></i><span>${lbl[i]}</span></div>`).join("") + "</div>";
+        `<div><i class="${late(q) && (i ? q.hist_edges_us[i - 1] : 0) >= budget[q.irq] ? "late" : ""}" style="height:${(Math.log1p(n) / max) * 32}px" title="${lbl[i]}: ${n}"></i><span>${lbl[i]}</span></div>`).join("") + "</div>";
     };
     document.getElementById("irqs").innerHTML = `<div class="tablewrap"><table><tr><th>IRQ</th><th>fired</th><th>handler thread</th>` +
       `<th>ISR max us</th><th>p50 us</th><th>p99 us</th><th>max us</th><th>latency histogram</th></tr>` +
-      Q.map((q, i) => `<tr class="irqrow" data-i="${i}"><td class="num">${q.irq}${late.has(q.irq) ? ' <span class="sev high">late</span>' : ""}</td>` +
+      Q.map((q, i) => `<tr class="irqrow" data-i="${i}"><td class="num">${q.irq}${late(q) ? ' <span class="sev high">late</span>' : ""}</td>` +
         `<td class="num">${q.count}</td><td>${esc(q.ist || "not found")}</td><td class="num">${q.isr_max_us ?? ""}</td>` +
         `<td class="num">${q.latency_p50_us ?? ""}</td><td class="num">${q.latency_p99_us ?? ""}</td>` +
         `<td class="num">${q.latency_max_us ?? ""}</td><td>${hist(q)}</td></tr>`).join("") + "</table></div>";

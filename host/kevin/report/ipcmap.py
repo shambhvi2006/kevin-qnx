@@ -25,12 +25,31 @@ def cycle_proc_pairs(findings: list[Finding]) -> set[tuple[str, str]]:
     return pairs
 
 
+MAX_NODES = 10
+
+
 def ipc_svg(model: Model, findings: list[Finding], width: int = 820, height: int = 500) -> str:
     edges = model.ipc.proc_edges()
     pids = sorted({p for e in edges for p in e} | {int(t.split("/")[0]) for t in model.timeline.threads()})
     if not pids:
         return "<p>No processes.</p>"
     names = {p: model.trace.proc_name(p) for p in pids}
+    note = ""
+    # A real system has dozens of processes: show the ones findings name plus their busiest message
+    # partners (up to MAX_NODES). Small traces show everything.
+    in_findings = {_proc_of(t) for f in findings if f.severity != "info" for t in f.threads}
+    if len(pids) > MAX_NODES and in_findings:
+        keep = {p for p in pids if names[p] in in_findings}
+        partners: dict[int, int] = {}
+        for (s, d), e in edges.items():
+            for a, b in ((s, d), (d, s)):
+                if a in keep and b not in keep:
+                    partners[b] = partners.get(b, 0) + e.msgs + e.pulses
+        for p, _ in sorted(partners.items(), key=lambda kv: -kv[1])[: max(0, MAX_NODES - len(keep))]:
+            keep.add(p)
+        note = (f'<p class="muted">Showing {len(keep)} of {len(pids)} processes: those in the findings and '
+                f'their busiest message partners.</p>')
+        pids = [p for p in pids if p in keep]
     red = cycle_proc_pairs(findings)
     cx, cy = width / 2, height / 2
     r = min(width, height) / 2 - 80
@@ -39,6 +58,7 @@ def ipc_svg(model: Model, findings: list[Finding], width: int = 820, height: int
         a = -math.pi / 2 + 2 * math.pi * i / len(pids)
         pos[p] = (cx + r * math.cos(a), cy + r * math.sin(a)) if len(pids) > 1 else (cx, cy)
     out = [
+        note,
         f'<svg class="ipcmap" viewBox="0 0 {width} {height}" role="img" '
         'aria-label="Process communication graph">',
         '<defs>'

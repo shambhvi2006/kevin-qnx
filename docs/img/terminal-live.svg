@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 205" width="1000" height="205" role="img" aria-label="terminal">
+<style>text{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}</style>
+<rect width="1000" height="205" rx="10" fill="#11151c"/>
+<rect width="1000" height="28" rx="10" fill="#1c222c"/><rect y="18" width="1000" height="10" fill="#1c222c"/>
+<circle cx="18" cy="14" r="5" fill="#ff5f57"/><circle cx="36" cy="14" r="5" fill="#febc2e"/><circle cx="54" cy="14" r="5" fill="#28c840"/>
+<text x="16" y="56" xml:space="preserve"><tspan fill="#5bd17a" font-weight="700" >$ </tspan><tspan fill="#d7dce4" >target/vm/qnx.sh live -c kevin.example.yaml --hide-info -- &#x27;sleep 8; on -C 0 ./zoo_inversion&#x27;</tspan></text>
+<text x="16" y="75" xml:space="preserve"><tspan fill="#d7dce4" font-weight="700" >==&gt; Starting on the target: sleep 8; on -C 0 ./zoo_inversion</tspan></text>
+<text x="16" y="94" xml:space="preserve"><tspan fill="#d7dce4" font-weight="700" >==&gt; Streaming kernel events from the target (Ctrl-C stops)</tspan></text>
+<text x="16" y="113" xml:space="preserve"><tspan fill="#d7dce4" ></tspan></text>
+<text x="16" y="132" xml:space="preserve"><tspan fill="#8b93a1" >+18892.3 ms after the stream started</tspan></text>
+<text x="16" y="151" xml:space="preserve"><tspan fill="#d7dce4" >[1] </tspan><tspan fill="#ff6b6b" font-weight="700" >HIGH  </tspan><tspan fill="#d7dce4" font-weight="700" > Priority inversion: zoo_inversion/high blocked 11.236 ms on SEM held by</tspan></text>
+<text x="16" y="170" xml:space="preserve"><tspan fill="#d7dce4" font-weight="700" >           zoo_inversion/low, which was preempted by zoo_inversion/mid</tspan></text>
+</svg>

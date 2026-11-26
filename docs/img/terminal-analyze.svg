@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 528" width="1000" height="528" role="img" aria-label="terminal">
+<style>text{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}</style>
+<rect width="1000" height="528" rx="10" fill="#11151c"/>
+<rect width="1000" height="28" rx="10" fill="#1c222c"/><rect y="18" width="1000" height="10" fill="#1c222c"/>
+<circle cx="18" cy="14" r="5" fill="#ff5f57"/><circle cx="36" cy="14" r="5" fill="#febc2e"/><circle cx="54" cy="14" r="5" fill="#28c840"/>
+<text x="16" y="56" xml:space="preserve"><tspan fill="#5bd17a" font-weight="700" >$ </tspan><tspan fill="#d7dce4" >kevin analyze traces/real/armctl-inversion -c kevin.example.yaml</tspan></text>
+<text x="16" y="75" xml:space="preserve"><tspan fill="#b49cff" font-weight="700" >KEVIN - Kernel EVent INterpreter</tspan></text>
+<text x="16" y="94" xml:space="preserve"><tspan fill="#8b93a1" >trace: armctl-inversion (107,976 events, 149 threads in 27 processes, 3000.677 ms, 4 cpu)</tspan></text>
+<text x="16" y="113" xml:space="preserve"><tspan fill="#d7dce4" ></tspan></text>
+<text x="16" y="132" xml:space="preserve"><tspan fill="#d7dce4" font-weight="700" >3 finding(s): 2 high, 1 medium</tspan></text>
+<text x="16" y="151" xml:space="preserve"><tspan fill="#d7dce4" ></tspan></text>
+<text x="16" y="170" xml:space="preserve"><tspan fill="#d7dce4" >[1] </tspan><tspan fill="#ff6b6b" font-weight="700" >HIGH  </tspan><tspan fill="#d7dce4" font-weight="700" > Priority inversion: armctl/control_loop blocked 6.115 ms on SEM held by</tspan></text>
+<text x="16" y="189" xml:space="preserve"><tspan fill="#d7dce4" font-weight="700" >           armctl/logger, which was preempted by armctl/telemetry</tspan></text>
+<text x="16" y="208" xml:space="preserve"><tspan fill="#8b93a1" >    window: 2165.765 ms -&gt; 2171.880 ms   confidence: inferred   occurrences: 11</tspan></text>
+<text x="16" y="227" xml:space="preserve"><tspan fill="#d7dce4" >    armctl/control_loop (priority 40) was blocked for 6.115 ms on a semaphore held by</tspan></text>
+<text x="16" y="246" xml:space="preserve"><tspan fill="#d7dce4" >    armctl/logger (priority 10). armctl/logger was ready to run and release it, but</tspan></text>
+<text x="16" y="265" xml:space="preserve"><tspan fill="#d7dce4" >    armctl/telemetry (priority 20) kept the CPU for 6029 us. Semaphores have no owner, so</tspan></text>
+<text x="16" y="284" xml:space="preserve"><tspan fill="#d7dce4" >    QNX cannot apply priority inheritance to the holder. Evidence: </tspan><tspan fill="#b49cff" >[#65884] [#65885] [#65981]</tspan></text>
+<text x="16" y="303" xml:space="preserve"><tspan fill="#d7dce4" font-weight="700" >    How to fix: </tspan><tspan fill="#5bd17a" >pthread_mutexattr_setprotocol(&amp;a, PTHREAD_PRIO_INHERIT);</tspan></text>
+<text x="16" y="322" xml:space="preserve"><tspan fill="#d7dce4" ></tspan></text>
+<text x="16" y="341" xml:space="preserve"><tspan fill="#d7dce4" >[2] </tspan><tspan fill="#ff6b6b" font-weight="700" >HIGH  </tspan><tspan fill="#d7dce4" font-weight="700" > Missed deadline: armctl/control_loop took 8.141 ms (deadline 1.0 ms), 23/1874 late</tspan></text>
+<text x="16" y="360" xml:space="preserve"><tspan fill="#8b93a1" >    Likely root cause (separate finding): Priority inversion ...</tspan></text>
+<text x="16" y="379" xml:space="preserve"><tspan fill="#d7dce4" >[3] </tspan><tspan fill="#f5b74e" font-weight="700" >MEDIUM</tspan><tspan fill="#d7dce4" font-weight="700" > Wake-up jitter: armctl/sensor_reader waited 1.478 ms to run after waking</tspan></text>
+<text x="16" y="398" xml:space="preserve"><tspan fill="#d7dce4" ></tspan></text>
+<text x="16" y="417" xml:space="preserve"><tspan fill="#5bd17a" font-weight="700" >$ </tspan><tspan fill="#d7dce4" >kevin diff traces/real/armctl-inversion traces/real/armctl-fixed -c kevin.example.yaml</tspan></text>
+<text x="16" y="436" xml:space="preserve"><tspan fill="#5bd17a" font-weight="700" >  ✓ </tspan><tspan fill="#d7dce4" >[high] Priority inversion: armctl/control_loop blocked 6.115 ms on SEM ...</tspan></text>
+<text x="16" y="455" xml:space="preserve"><tspan fill="#5bd17a" font-weight="700" >  ✓ </tspan><tspan fill="#d7dce4" >[high] Missed deadline: armctl/control_loop took 8.141 ms (deadline 1.0 ms) ...</tspan></text>
+<text x="16" y="474" xml:space="preserve"><tspan fill="#d7dce4" >      worst response (us): 8141 -&gt; 516 </tspan><tspan fill="#5bd17a" font-weight="700" >↓</tspan><tspan fill="#d7dce4" >     deadline misses: 23 -&gt; 0 </tspan><tspan fill="#5bd17a" font-weight="700" >↓</tspan></text>
+<text x="16" y="493" xml:space="preserve"><tspan fill="#5bd17a" font-weight="700" >FIX VERIFIED: findings resolved, nothing new</tspan></text>
+</svg>
