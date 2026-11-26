@@ -183,7 +183,25 @@ def build_timeline(trace: Trace) -> Timeline:
         ivs.sort(key=lambda iv: (iv.t0, iv.idx))
         out[th] = [iv for iv in ivs if not (iv.state == UNKNOWN and iv.t1 <= iv.t0)]
     _mark_lost(out, kc_times)
+    _apply_gaps(out, trace.meta.get("gaps") or [])
     return Timeline(out, trace.t_start, t_end)
+
+
+def _apply_gaps(out: dict[str, list[Interval]], gaps: list[tuple[int, int]]) -> None:
+    """Unrecorded stretches (live mode records in slices): any state that spans one is unknown
+    from the gap's start until the thread's next event, so no timing claim crosses a gap."""
+    for g0, g1 in gaps:
+        for th, ivs in out.items():
+            new: list[Interval] = []
+            for iv in ivs:
+                if iv.state != UNKNOWN and iv.t0 < g0 < iv.t1 and iv.t1 >= g1:
+                    new.append(Interval(th, iv.state, iv.t0, g0, iv.prio, iv.max_prio, iv.cpu, iv.idx,
+                                        iv.args, iv.cause_idx))
+                    new.append(Interval(th, UNKNOWN, g0, iv.t1, iv.prio, iv.prio, iv.cpu, iv.idx,
+                                        {"lost_events": True, "unrecorded": True}))
+                else:
+                    new.append(iv)
+            out[th] = new
 
 
 _LATE_READY_NS = 20_000   # QNX may log a preempted thread's READY this long after the preemptor ran

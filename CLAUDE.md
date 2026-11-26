@@ -249,7 +249,7 @@ scp root@<target>:/tmp/kevin/armctl-inversion.* traces/armctl-inversion/
 - [x] Do `THMUTEX`/`THSEM` events, or the `SyncMutexLock`/`SyncSemWait` kernel-call events, carry the sync-object address? **The kernel-call entries do (64-bit: words 0+1). Uncontended `SyncSemWait`s are logged too, which tells locks from signalling semaphores.**
 - [ ] Can `MsgSend`/`MsgReceive`/`MsgReply` events be matched into transactions (channel/connection IDs, rcvid)?
 - [ ] Which interrupt events exist (entry/exit, IST handoff) for IRQ latency?
-- [ ] Does `tracelogger -f -` streaming work well enough for live mode over ssh?
+- [x] Does `tracelogger -f -` streaming work well enough for live mode over ssh? **tracelogger streams, but libtraceparser can't read a pipe ("Invalid argument"); live.sh records 1 s slices and exports each (gaps marked unknown).**
 - [x] Is there a QNX 8.0 VM image that runs well on Apple Silicon? **Yes: `mkqnximage --type=qemu --arch=aarch64le` + `qemu-system-aarch64` under TCG (cortex-a57, GICv2). HVF doesn't boot it: QNX startup needs a GICv2 or GIC sysregs, Apple CPUs have neither. Note: on QEMU the timer tick coalesces sub-ms wakeups.**
 - [ ] Devpost rules: AI-assisted code, demo-video length, the codelab submission field.
 - [x] (partly) libtraceparser facts found on the target: header info (cycles/sec, ncpu) are decimal strings; kernel-call enter+exit share one callback, the code has bit 0x80 = exit and 0x200 = 64-bit args; INT class only registers over 0..0xffffffff and has only INT_DELIVER (no ISR entry/exit in 8.0); procnto idle threads (pid 1, prio 0) never log READY; THRUNNING is re-logged on re-dispatch. Still open below.

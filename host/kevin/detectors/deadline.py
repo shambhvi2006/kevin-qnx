@@ -66,8 +66,8 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
         if act is None or not act.activations:
             continue
         if budget is None:
-            if not act.periodic:
-                continue
+            if not act.periodic or act.wait_state == "INTR":
+                continue  # (an interrupt thread's timing is irq_latency's job, not a period's)
             if th in servers or th in incoming:
                 n_req = max(sum(1 for t in model.ipc.txns if t.server == th), incoming.get(th, 0))
                 if n_req >= len(act.activations) // 2:

@@ -1,6 +1,7 @@
 """Live mode (CLAUDE.md §7 Tier 2): rolling-window detectors over a stream of KEVIN JSONL events.
 
-Sources: ``ssh <target> /tmp/kevin/live.sh`` (tracelogger -f - | kevin-export -), stdin, or a recorded
+Sources: ``ssh <target> /data/kevin/live.sh`` (tracelogger in back-to-back slices, each exported as it
+finishes: libtraceparser can't read a pipe on QNX 8.0), stdin, or a recorded
 .jsonl replayed at its original pace (for demos without a target). Every ``tick()`` rebuilds the model
 from the last ``window_ms`` of trace time and runs the same deterministic detectors as `kevin analyze`.
 A finding is announced the first time its (kind, threads) appears; later windows only update it.
@@ -16,7 +17,7 @@ import json
 import time
 from collections import deque
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import IO, Any
 
 from ..analysis import Analysis, analyze
@@ -48,6 +49,11 @@ class LiveSession:
     received: int = 0
     last: Analysis | None = None
     _next_idx: int = 0
+    _idx_off: int = 0
+    _new_slice: bool = False
+    start_ns: int | None = None  # trace time of the first event received
+    gaps: list[tuple[int, int]] = field(default_factory=list)  # unrecorded time between slices
+    _last_t: int | None = None
 
     def feed_line(self, line: str) -> None:
         line = line.strip()
@@ -58,13 +64,34 @@ class LiveSession:
             names = {**self.header.get("names", {}), **obj.get("names", {})}
             self.header.update(obj)
             self.header["names"] = names
+            if "exporter" in obj:
+                self._new_slice = True  # live.sh: each slice starts with its own header and idx 0
             return
         self.feed(event_from_dict(obj, default_idx=self._next_idx))
 
     def feed(self, e: Event) -> None:
+        if self._new_slice or e.idx + self._idx_off < self._next_idx:
+            # a new slice numbers from 0 again: keep idx unique and increasing across slices
+            self._idx_off = self._next_idx - e.idx
+            self._new_slice = False
+            if self._last_t is not None and e.t_ns > self._last_t:
+                self.gaps.append((self._last_t, e.t_ns))  # nothing was recorded in between
+        self._last_t = e.t_ns
+        if self._idx_off:
+            e = replace(e, idx=e.idx + self._idx_off)
+        if self.start_ns is None:
+            self.start_ns = e.t_ns
         self.events.append(e)
         self._next_idx = max(self._next_idx, e.idx + 1)
         self.received += 1
+
+    @property
+    def coverage(self) -> float:
+        """Share of the streamed time that was actually recorded (slices leave gaps)."""
+        if self.start_ns is None or self._last_t is None or self._last_t <= self.start_ns:
+            return 1.0
+        lost = sum(b - a for a, b in self.gaps)
+        return 1.0 - lost / (self._last_t - self.start_ns)
 
     @property
     def now_ns(self) -> int:
@@ -80,7 +107,10 @@ class LiveSession:
         self._trim()
         if not self.events:
             return []
-        trace = make_trace(list(self.events), {**self.header, "header": True}, source="<live>")
+        t0 = self.events[0].t_ns
+        gaps = [g for g in self.gaps if g[1] > t0]
+        trace = make_trace(list(self.events), {**self.header, "header": True, "gaps": gaps},
+                           source="<live>")
         self.last = a = analyze(trace, self.cfg, offline=True)
         new = []
         now = self.now_ns
@@ -136,13 +166,19 @@ def replay_lines(f: IO[str], speed: float = 1.0) -> Iterator[str]:
 
 def run(session: LiveSession, lines: Iterable[str], every_s: float = 0.5,
         on_new: Any = None, on_tick: Any = None) -> None:
-    """Feed lines, ticking every ``every_s`` wall seconds (and once at the end of the stream)."""
-    last = time.monotonic()
+    """Feed lines, ticking every ``every_s`` wall seconds (and once at the end of the stream).
+
+    The interval stretches to twice the last tick's duration, and is counted from the end of that
+    tick: on a busy real target a tick can take longer than ``every_s``, and timing from its start
+    made every following line trigger another full analysis (seen on the first real live run)."""
+    last, gap = time.monotonic(), every_s
     for line in lines:
         session.feed_line(line)
-        if time.monotonic() - last >= every_s:
-            last = time.monotonic()
+        if time.monotonic() - last >= gap:
+            t0 = time.monotonic()
             _tick(session, on_new, on_tick)
+            last = time.monotonic()
+            gap = max(every_s, 2 * (last - t0))
     _tick(session, on_new, on_tick)
 
 

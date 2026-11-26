@@ -27,7 +27,13 @@ def test_irq_ok_when_ist_has_top_priority():
 
 def test_irq_budget_from_config_and_symptoms_link_to_root_cause():
     assert findings_of(zoo_irq(), {"irq_latency"}, irqs={9: {"max_latency_us": 5000}}) == []
-    a = analyze(zoo_irq(), cfg())
+    # An IST's timing is irq_latency's job: with no budget of its own it gets no deadline findings
+    plain = analyze(zoo_irq(), cfg())
+    assert plain.findings[0].kind == "irq_latency"
+    assert not [f for f in plain.findings if f.kind in ("jitter", "missed_deadline")
+                and f.threads[0] == "zoo_irq/irq_handler"]
+    # ...with a configured period it does, and they link to the interrupt latency as their cause
+    a = analyze(zoo_irq(), cfg(threads={"irq_handler": {"period_ms": 1.0, "max_latency_ms": 0.5}}))
     assert a.findings[0].kind == "irq_latency"  # root cause ranks above its jitter/deadline symptoms
     sym = [f for f in a.findings if f.kind in ("jitter", "missed_deadline")]
     assert sym and all("likely_cause" in f.metrics for f in sym)

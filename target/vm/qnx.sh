@@ -17,6 +17,7 @@
 #   target/vm/qnx.sh ssh-key                install your ssh key on the target (asks password once)
 #   target/vm/qnx.sh deploy [ARCH]          copy target/build/<ARCH>/* to /data/kevin on the target
 #   target/vm/qnx.sh capture <scenario> [s] run capture.sh on the target, fetch traces/real/<scenario>/
+#   target/vm/qnx.sh live [opts] [-- cmd]  stream the target into `kevin live` (optionally run cmd there)
 #   target/vm/qnx.sh down                   stop the container and colima
 #
 # Env: QNX_SDP (default ~/qnx800), KEVIN_QNX_IMAGE (default target/vm/image), KEVIN_SSH_PORT (2222),
@@ -254,6 +255,25 @@ cmd_capture() {
     echo "Next: kevin analyze $dest -c kevin.example.yaml"
 }
 
+cmd_live() {
+    # Stream live.sh from the target into `kevin live`. Optionally start a workload on the target
+    # first:  qnx.sh live [kevin live options] [-- <command on the target>]
+    local kargs=() work=""
+    while [ $# -gt 0 ]; do
+        if [ "$1" = -- ]; then shift; work="$*"; break; fi
+        kargs+=("$1"); shift
+    done
+    command -v kevin >/dev/null || die "kevin not on PATH: source host/.venv/bin/activate"
+    if [ -n "$work" ]; then
+        say "Starting on the target: $work"
+        cmd_ssh "cd /data/kevin && ($work) >/dev/null 2>&1 &" &
+    fi
+    say "Streaming kernel events from the target (Ctrl-C stops)"
+    trap 'cmd_ssh "slay -f live.sh tracelogger kevin-export >/dev/null 2>&1; rm -f /dev/shmem/kevin_live_*" || true' EXIT
+    cmd_ssh 'slay -f live.sh tracelogger kevin-export >/dev/null 2>&1; rm -f /dev/shmem/kevin_live_*' || true
+    cmd_ssh /data/kevin/live.sh | kevin live ${kargs[@]+"${kargs[@]}"}
+}
+
 cmd_down() {
     docker stop "$CTR" >/dev/null 2>&1 || true
     colima stop || true
@@ -277,6 +297,7 @@ case "$sub" in
     ssh-key) cmd_ssh_key ;;
     deploy) cmd_deploy "$@" ;;
     capture) cmd_capture "$@" ;;
+    live) cmd_live "$@" ;;
     down) cmd_down ;;
-    *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -94,6 +94,19 @@ stay out of git; commit a `trace.jsonl` only if it's under 5 MB.
 Answer the CLAUDE.md §14 questions on this first real capture: the kernel's instrumentation, priorities
 in thread events, sync addresses, MsgSend/Receive/Reply args, and the interrupt events.
 
+## 6. Live mode
+
+```bash
+target/vm/qnx.sh live -c kevin.example.yaml --hide-info -- 'sleep 8; on -C 0 ./zoo_inversion'
+```
+
+streams the target's kernel events into `kevin live` and (optionally) starts a workload there; the
+priority inversion is reported while it happens. libtraceparser can't read a pipe on QNX 8.0, so
+`live.sh` records 1-second slices into RAM and exports each one while the next records. On the
+emulated CPU exporting can be slower than recording, which leaves unrecorded gaps between slices:
+KEVIN marks them unknown (no claims across them) and prints how much of the time was recorded. The
+stream's own ssh traffic shows up in the trace (sshd, io-sock, pipe): live findings can name it.
+
 ## Troubleshooting
 
 | Symptom | Try |

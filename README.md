@@ -25,7 +25,7 @@ from trace evidence; anything reconstructed rather than observed is marked `conf
 | Offline template explanations + evidence validator, C fix snippets | ✅ |
 | LLM explanations (Claude, validator-gated, cached, template fallback) | ✅ tested offline with a fake provider; not yet run against the live API |
 | LLM-alone vs KEVIN benchmark (`eval/llm_baseline.py`) | ✅ harness; LLM column needs one run with `ANTHROPIC_API_KEY` |
-| `kevin live` (ssh / stdin / replay, rolling detectors, live page), `kevin ask`, IRQ latency, per-CPU view | ✅ host side, tested; live over ssh not yet tried on a target |
+| `kevin live` (ssh / stdin / replay, rolling detectors, live page), `kevin ask`, IRQ latency, per-CPU view | ✅ live run against QNX 8.0 on QEMU (`target/vm/qnx.sh live`): reports the inversion as it happens; IRQ latency found on a real capture |
 | `kevin whatif` priority simulator (Tier 3, approximate, terminal + HTML) | ✅ unchanged replay reproduces all 17 sample traces |
 | Eval harness (`eval/run_eval.py`) | ✅ **13 real QNX 8.0 captures: 12/12 found, 0 false positives**, plus 17 synthetic |
 | Target side: `kevin-export` (libtraceparser), `armctl`, bug zoo, `capture.sh` | ✅ built with `qcc`, running on QNX 8.0 (QEMU aarch64 on a Mac: `target/vm/qnx.sh`, [setup](docs/setup-qnx-mac.md)); exporter calibrated against real traces |

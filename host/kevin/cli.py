@@ -123,7 +123,7 @@ def cmd_live(args: argparse.Namespace) -> int:
         if lf.finding.severity == "info" and args.hide_info:
             return
         count[0] += 1
-        print(f"\n+{lf.first_seen_ns / 1e6:.1f} ms (trace time)")
+        print(f"\n+{(lf.first_seen_ns - (session.start_ns or 0)) / 1e6:.1f} ms after the stream started")
         print(render_finding(count[0], lf.finding, style, show_fix=False), flush=True)
 
     def on_tick(s: LiveSession) -> None:
@@ -147,7 +147,8 @@ def cmd_live(args: argparse.Namespace) -> int:
         except KeyboardInterrupt:
             pass
     bugs = [lf for lf in session.findings.values() if lf.finding.severity != "info"]
-    print(f"\nkevin live: {session.received} events, {len(bugs)} finding(s)", file=sys.stderr)
+    cov = f", {session.coverage:.0%} of the time recorded (slices)" if session.gaps else ""
+    print(f"\nkevin live: {session.received} events, {len(bugs)} finding(s){cov}", file=sys.stderr)
     if args.json:
         _write(args.json, dumps({"received": session.received,
                                  "findings": [lf.to_dict() for lf in session.findings.values()]}))
@@ -265,7 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     src = lv.add_mutually_exclusive_group()
     src.add_argument("--target", help="user@host: run --remote-cmd there over ssh and read its stdout")
     src.add_argument("--replay", help="replay a recorded .jsonl at its original pace (demo without a target)")
-    lv.add_argument("--remote-cmd", default="/tmp/kevin/live.sh")
+    lv.add_argument("--remote-cmd", default="/data/kevin/live.sh")
     lv.add_argument("--speed", type=float, default=1.0, help="replay speed factor (0 = as fast as possible)")
     lv.add_argument("--window-ms", type=float, default=2000.0, help="rolling analysis window (trace time)")
     lv.add_argument("--every-ms", type=float, default=500.0, help="re-run detectors this often (wall time)")
