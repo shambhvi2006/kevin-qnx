@@ -26,12 +26,18 @@ Running a QEMU target on an ARM Mac is **not** an officially supported QNX setup
 
 1. Get the free non-commercial licence: log in at <https://www.qnx.com/getqnx> and accept the terms.
    Check it shows as deployed to you in the [QNX Licence Manager](https://www.qnx.com/account/dashboard/).
-2. Install **QNX Software Center for macOS** from myQNX, log in, and activate the licence on its
-   **License** page.
-3. In QSC: **Add Installation… → QNX Software Development Platform 8.0 [com.qnx.qnx800]**, installed to
-   the recommended `~/qnx800`.
-4. In QSC: **Manage Installation → Available**, search *Host Tools*, install
-   **QNX SDP Host Tools (Linux 64-bit)**. The container uses these.
+2. QNX Software Center 2.0 (needed for SDP 8.0) has no macOS build; the macOS download on myQNX is
+   QSC 1.7, which only installs SDP 7.x. Download **QNX Software Center 2.0.x – Linux Hosts** instead
+   (`qnx-setup-2.0.4-…-linux.run`, into `~/Downloads`).
+3. After step 2 below, in your own terminal (you read and accept the QNX licence, then type your myQNX
+   login; it is passed only to the Software Center inside the container):
+
+   ```bash
+   target/vm/qnx.sh install-sdp ~/Downloads/qnx-setup-2.0.4-202501021438-linux.run
+   ```
+
+   This installs the Software Center (Linux) to `~/qnx-linux`, syncs and activates your licence, and
+   installs the `com.qnx.qnx800` baseline to `~/qnx800`, with the Linux host tools the container uses.
 
 ## 2. Container and QEMU (already done on this Mac)
 

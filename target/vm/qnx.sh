@@ -4,6 +4,7 @@
 #
 #   target/vm/qnx.sh doctor                 check prerequisites (SDP, licence, tools)
 #   target/vm/qnx.sh up                     start colima, build the image, start the container
+#   target/vm/qnx.sh install-sdp <file.run> install QSC (Linux) in the container, then SDP 8.0
 #   target/vm/qnx.sh shell                  interactive shell in the container, SDP env sourced
 #   target/vm/qnx.sh exec <cmd...>          run a command in the container, SDP env sourced
 #   target/vm/qnx.sh build [ARCH]           make -C target (default aarch64le)
@@ -98,6 +99,31 @@ cmd_up() {
     fi
 }
 
+cmd_install_sdp() {
+    # QNX Software Center 2.0.x has no macOS build, so its Linux installer runs in the container. You
+    # accept the EULA and type your myQNX credentials yourself; they go only to QSC in the container.
+    local run=${1:?usage: qnx.sh install-sdp <qnx-setup-2.0.x-...-linux.run>}
+    [ -f "$run" ] || die "no such file: $run"
+    [ -t 0 ] || die "run this in your own terminal: it shows the licence and asks for your myQNX login"
+    run=$(cd "$(dirname "$run")" && pwd)/$(basename "$run")
+    local qsc="$HOME/qnx-linux/qnxsoftwarecenter/qnxsoftwarecenter_clt"
+    docker exec -it -w "$HOME" "$CTR" bash -c "
+        set -e
+        if [ ! -x '$qsc' ]; then
+            echo '==> Installing QNX Software Center (Linux) into ~/qnx-linux'
+            sh '$run' --nox11 -- --target '$HOME/qnx-linux' --disable-auto-start
+        fi
+        read -r -p 'myQNX email: ' U
+        read -r -s -p 'myQNX password: ' P; echo
+        echo '==> Syncing and activating your licence'
+        '$qsc' -myqnx.user \"\$U\" -myqnx.password \"\$P\" -syncLicenseKeys -activateAll
+        '$qsc' -listLicenseKeys
+        echo '==> Installing QNX SDP 8.0 into $SDP (several GB, takes a while)'
+        '$qsc' -myqnx.user \"\$U\" -myqnx.password \"\$P\" -mirror -installBaseline com.qnx.qnx800 -destination '$SDP'
+        echo '==> Done. Next: target/vm/qnx.sh doctor'
+    "
+}
+
 cmd_build() {
     local arch=${1:-aarch64le}
     in_ctr "make -C target ARCH=$arch"
@@ -185,6 +211,7 @@ case "$sub" in
     up) cmd_up ;;
     shell) in_ctr 'exec bash' ;;
     exec) [ $# -gt 0 ] || die "usage: qnx.sh exec <cmd...>"; in_ctr "$*" ;;
+    install-sdp) cmd_install_sdp "$@" ;;
     build) cmd_build "$@" ;;
     image) cmd_image ;;
     qemu-args) cmd_qemu_args ;;
@@ -194,5 +221,5 @@ case "$sub" in
     deploy) cmd_deploy "$@" ;;
     capture) cmd_capture "$@" ;;
     down) cmd_down ;;
-    *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
