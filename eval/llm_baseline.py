@@ -34,7 +34,8 @@ from kevin.config import load_config
 from kevin.ingest import Trace, load_trace
 
 MODEL = "claude-opus-5-5"
-PRICE_IN, PRICE_OUT = 4.00, 20.00   # USD per million tokens (claude-opus-5-5, Nov 2026)
+PRICE_IN, PRICE_OUT = 4.00, 20.00   # USD per million tokens (claude-opus-5-5, Nov 2026); thinking bills as output
+MAX_TOKENS = 8000                    # the answer is a short JSON list; caps the worst-case cost per call
 PROMPT_VERSION = 1
 CACHE = Path(__file__).parent / "results" / "llm_baseline"
 
@@ -114,7 +115,7 @@ def call_llm(prompt: str) -> dict[str, Any]:
     resp = create_message(
         client,
         model=MODEL,
-        max_tokens=16000,
+        max_tokens=MAX_TOKENS,
         system=SYSTEM,
         messages=[{"role": "user", "content": prompt}],
         output_config={"effort": "high", "format": {"type": "json_schema", "schema": SCHEMA}},
@@ -130,16 +131,46 @@ def cache_key(prompt: str) -> str:
     return hashlib.sha256(f"{MODEL}|{PROMPT_VERSION}|{SYSTEM}|{prompt}".encode()).hexdigest()[:16]
 
 
-def get_answer(scenario: str, prompt: str, refresh: bool, online: bool) -> dict[str, Any] | None:
+class Budget:
+    """Hard spending cap: a call is made only if its *worst case* (full prompt + max_tokens of
+    output) still fits under the cap, so the real total can never exceed it."""
+
+    def __init__(self, max_usd: float, dry_run: bool):
+        self.max_usd, self.dry_run, self.spent, self.planned = max_usd, dry_run, 0.0, 0.0
+
+    @staticmethod
+    def worst_case(prompt: str) -> float:
+        tokens_in = (len(SYSTEM) + len(prompt)) / 3.0  # conservative: ~3.3 chars/token measured
+        return tokens_in * PRICE_IN / 1e6 + MAX_TOKENS * PRICE_OUT / 1e6
+
+    def allow(self, scenario: str, prompt: str) -> bool:
+        w = self.worst_case(prompt)
+        if self.spent + self.planned + w > self.max_usd:
+            print(f"{scenario}: skipped, worst case ${w:.2f} would pass the ${self.max_usd:.2f} cap "
+                  f"(spent ${self.spent:.2f})", file=sys.stderr)
+            return False
+        if self.dry_run:
+            self.planned += w
+            print(f"{scenario}: would call, worst case ${w:.2f}", file=sys.stderr)
+            return False
+        return True
+
+
+def get_answer(scenario: str, prompt: str, refresh: bool, online: bool,
+               budget: Budget | None = None) -> dict[str, Any] | None:
     path = CACHE / f"{scenario}.json"
     key = cache_key(prompt)
     if not refresh and path.exists():
         cached = json.loads(path.read_text())
         if cached.get("key") == key:
-            return cached["answer"]
-    if not online:
+            return cached["answer"]  # cached: costs nothing
+    if not online and not (budget and budget.dry_run):
+        return None
+    if budget is not None and not budget.allow(scenario, prompt):
         return None
     answer = call_llm(prompt)
+    if budget is not None:
+        budget.spent += cost_usd(answer.get("usage", {}))
     CACHE.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"key": key, "scenario": scenario, "answer": answer}, indent=2))
     return answer
@@ -189,30 +220,39 @@ def main() -> int:
     ap.add_argument("--config", default=None)
     ap.add_argument("--max-events", type=int, default=1200)
     ap.add_argument("--refresh", action="store_true", help="ignore cached answers")
+    ap.add_argument("--max-usd", type=float, default=3.0,
+                    help="hard cap on new API spend for this run (cached answers are free)")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="print the worst-case cost of every uncached call, call nothing")
     args = ap.parse_args()
+    budget = Budget(args.max_usd, args.dry_run)
     cfg = load_config(args.config)
     online = bool(os.environ.get("ANTHROPIC_API_KEY"))
 
     rows = []
-    for lab in sorted(Path(args.traces).glob("*/labels.yaml")):
+    for lab in sorted(Path(args.traces).glob("**/labels.yaml")):
         labels = yaml.safe_load(lab.read_text()) or {}
         a = analyze(load_trace(lab.parent), cfg)
         lines, shown = excerpt(a, labels, args.max_events)
         prompt = build_prompt(a.trace, lines)
         try:
-            ans = get_answer(lab.parent.name, prompt, args.refresh, online)
+            ans = get_answer(str(lab.parent.relative_to(args.traces)).replace("/", "_"), prompt,
+                             args.refresh, online, budget)
         except Exception as exc:  # noqa: BLE001 - one failed scenario must not end the benchmark
             print(f"{lab.parent.name}: LLM call failed: {exc!r}", file=sys.stderr)
             ans = None
         known = {a.trace.thread_label(th) for th in a.model.timeline.threads()}
         llm = score(ans["bugs"], labels, known, shown) if ans is not None else None
-        rows.append({"scenario": lab.parent.name, "events": len(lines), "kevin": kevin_score(a, labels),
+        rows.append({"scenario": str(lab.parent.relative_to(args.traces)), "events": len(lines), "kevin": kevin_score(a, labels),
                      "llm": llm, "cost": cost_usd(ans.get("usage", {})) if ans else 0.0})
     if not rows:
         print(f"no labelled traces under {args.traces} (run: kevin synth --all)", file=sys.stderr)
         return 1
 
     ran = [r for r in rows if r["llm"] is not None]
+    if budget.dry_run:
+        print(f"dry run: worst case for all uncached calls ${budget.planned:.2f} "
+              f"(cap ${budget.max_usd:.2f}); nothing was called", file=sys.stderr)
     print(f"## LLM alone ({MODEL}, raw excerpt <= {args.max_events} events, best-case window) vs KEVIN\n")
     if not ran:
         print("_No cached LLM answers and no ANTHROPIC_API_KEY: only KEVIN's column can be shown._\n")
