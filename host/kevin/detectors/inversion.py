@@ -33,6 +33,37 @@ FIX_HINTS = {
 }
 
 
+def _cpus_all_busy(tl: Any, a: int, b: int, above: int, exclude: set[str],
+                   cpus: set[int]) -> list[tuple[int, int]]:
+    """Sub-windows of [a, b] in which every CPU L may use (``cpus``: those it ran on in the trace,
+    i.e. its runmask as recorded) ran a thread with priority > ``above``: only then could L (READY at
+    ``above``) not run anywhere. With an idle or lower-priority CPU, QNX would have
+    run L there; a READY blip on SMP is the scheduler placing it, not an inversion (real QNX 8.0
+    capture: low READY 116 us while cpu2 sat idle)."""
+    per_cpu: dict[int, list[tuple[int, int]]] = {c: [] for c in cpus}
+    for th in tl.threads():
+        if th in exclude:
+            continue
+        for m in tl.between(th, a, b):
+            if m.state == "RUNNING" and m.prio is not None and m.prio > above and m.cpu in per_cpu:
+                s, e = max(m.t0, a), min(m.t1, b)
+                if e > s:
+                    per_cpu[m.cpu].append((s, e))
+    windows = [(a, b)]
+    for spans in per_cpu.values():
+        spans.sort()
+        nxt = []
+        for wa, wb in windows:
+            for s, e in spans:
+                lo, hi = max(wa, s), min(wb, e)
+                if hi > lo:
+                    nxt.append((lo, hi))
+        windows = nxt
+        if not windows:
+            break
+    return windows
+
+
 def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
     tl = model.timeline
     min_block = int(cfg["min_block_us"]) * 1000
@@ -69,6 +100,11 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
             a, b = max(lr.t0, iv.t0), min(lr.t1, iv.t1)
             if b <= a:
                 continue
+            l_cpus = {x.cpu for x in tl.intervals[L] if x.state == "RUNNING"} or {lr.cpu}
+            spans = (_cpus_all_busy(tl, a, b, lp, {iv.thread, L}, l_cpus) if len(l_cpus) > 1
+                     else [(a, b)])
+            if not spans:
+                continue
             l_ready_idx.append(lr.idx)
             for th in tl.threads():
                 if th in (iv.thread, L):
@@ -76,7 +112,7 @@ def detect(model: Model, cfg: dict[str, Any]) -> list[Finding]:
                 for m in tl.between(th, a, b):
                     if m.state != "RUNNING" or m.prio is None or not (lp < m.prio < h_prio):
                         continue
-                    ov = min(m.t1, b) - max(m.t0, a)
+                    ov = sum(max(0, min(m.t1, sb) - max(m.t0, sa)) for sa, sb in spans)
                     if ov > 0:
                         preempt_ns += ov
                         by_m[th] = by_m.get(th, 0) + ov

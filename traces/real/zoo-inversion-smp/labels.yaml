@@ -1,0 +1,6 @@
+# Real capture: QNX 8.0 on QEMU aarch64 (TCG, 4 CPUs), NOT pinned (KEVIN_CPU=all).
+# On SMP low runs on a free CPU: high waits for low's own critical section, no inversion.
+scenario: zoo-inversion-smp
+source: real
+expected: []
+also_ok: [jitter, missed_deadline]

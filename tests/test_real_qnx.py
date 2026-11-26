@@ -264,3 +264,57 @@ def test_late_logged_ready_after_a_preemption_is_not_lost_events():
     b.run("L", 600)
     m = model_of(b.build(end_us=700))
     assert "UNKNOWN" not in [iv.state for iv in m.timeline.intervals[b.key("L")]]
+
+
+def test_smp_ready_blip_while_a_cpu_is_idle_is_not_an_inversion():
+    """2 CPUs: H blocks on L's semaphore, M runs on cpu1, L is READY for a moment while cpu0 is
+    idle (QNX placing it), then runs. L could run, so this is lock contention, not an inversion."""
+    b = TraceBuilder(ncpu=2)
+    b.thread("H", 40)
+    b.thread("L", 10)
+    b.thread("M", 20)
+    b.block("M", "NANOSLEEP", 0, cpu=1)
+    b.run("L", 0)
+    b.kcall("L", 10, "SyncSemWait", sync="s")
+    b.state("H", "RUNNING", 100, cpu=1)
+    b.kcall("H", 110, "SyncSemWait", sync="s")
+    b.block("H", "SEM", 110, sync="s")
+    b.emit(120, "L", "THREAD", "THREADY", cpu=0)
+    b.state("M", "RUNNING", 120, cpu=1)
+    b.state("L", "RUNNING", 1500, cpu=0)  # READY 1.4 ms on cpu0 while cpu0 ran nothing
+    b.block("M", "NANOSLEEP", 5000, cpu=1)
+    b.kcall("L", 3000, "SyncSemPost", sync="s")
+    b.ready("H", 3000)
+    b.block("L", "NANOSLEEP", 3000)
+    b.state("H", "RUNNING", 3000, cpu=0)
+    b.block("H", "NANOSLEEP", 3100)
+    b.state("L", "RUNNING", 5500, cpu=1)  # L is not pinned: it runs on both CPUs
+    b.block("L", "NANOSLEEP", 5600, cpu=1)
+    tr = b.build(end_us=6000)
+    assert findings_of(tr, {"priority_inversion"}) == []
+
+
+def test_pinned_l_with_other_cpus_idle_is_still_an_inversion():
+    """Same, but L only ever runs on cpu0 (pinned, like the real armctl capture): idle CPUs don't help."""
+    b = TraceBuilder(ncpu=2)
+    b.thread("H", 40)
+    b.thread("L", 10)
+    b.thread("M", 20)
+    b.block("M", "NANOSLEEP", 0)
+    b.run("L", 0)
+    b.kcall("L", 10, "SyncSemWait", sync="s")
+    b.run("H", 100)
+    b.kcall("H", 110, "SyncSemWait", sync="s")
+    b.block("H", "SEM", 110, sync="s")
+    b.run("L", 110)
+    b.ready("L", 120)
+    b.run("M", 120)
+    b.block("M", "NANOSLEEP", 3000)
+    b.run("L", 3000)
+    b.kcall("L", 3100, "SyncSemPost", sync="s")
+    b.ready("L", 3100)
+    b.run("H", 3100)
+    b.block("H", "NANOSLEEP", 3200)
+    b.run("L", 3200)
+    b.block("L", "NANOSLEEP", 3300)
+    assert len(findings_of(b.build(end_us=4000), {"priority_inversion"})) == 1

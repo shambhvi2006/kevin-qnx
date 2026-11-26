@@ -241,12 +241,15 @@ cmd_deploy() {
 }
 
 cmd_capture() {
+    # KEVIN_CPU=all qnx.sh capture <s>: let the scenario use every CPU (saved as traces/real/<s>-smp)
     local scen=${1:?usage: qnx.sh capture <scenario> [seconds]} secs=${2:-3}
-    local dest="$ROOT/traces/real/$scen"
+    local cpu=${KEVIN_CPU:-0} suffix=""
+    [ "$cpu" = all ] && suffix=-smp
+    local dest="$ROOT/traces/real/$scen$suffix"
     mkdir -p "$dest"
     # Capture into RAM (/dev/shmem): /data on the QEMU image is only ~60 MB.
     local w=/dev/shmem   # flat: no directories in shmem
-    cmd_ssh "cd $w && /data/kevin/capture.sh $scen $secs"
+    cmd_ssh "cd $w && KEVIN_CPU=$cpu /data/kevin/capture.sh $scen $secs"
     scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:$w/$scen.jsonl" "$dest/trace.jsonl"
     scp "${SSH_OPTS[@]}" -P "$PORT" "root@127.0.0.1:$w/$scen.kev" "$dest/trace.kev" 2>/dev/null || true
     cmd_ssh "rm -f $w/$scen.*"

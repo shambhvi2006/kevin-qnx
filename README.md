@@ -20,14 +20,14 @@ from trace evidence; anything reconstructed rather than observed is marked `conf
 | `kevin analyze` (terminal / JSON / self-contained HTML: timeline, IPC map, per-CPU, interrupts) | ✅ |
 | `kevin diff` (before/after, terminal + HTML), `kevin check` (exit codes, JUnit XML, job summary) | ✅ |
 | Lost-event hardening: impossible state sequences become "unknown" gaps, never guesses | ✅ see robustness table |
-| Multicore: N-CPU simulator, SMP inversion scenarios, per-CPU view, what-if on N CPUs | ✅ synthetic |
+| Multicore: N-CPU simulator, SMP-aware inversion detector, per-CPU view, what-if with recorded CPU affinity | ✅ synthetic + 2 real unpinned 4-CPU captures |
 | `kevin demo`: every report from one command, with an index page | ✅ |
 | Offline template explanations + evidence validator, C fix snippets | ✅ |
 | LLM explanations (Claude, validator-gated, cached, template fallback) | ✅ tested offline with a fake provider; not yet run against the live API |
 | LLM-alone vs KEVIN benchmark (`eval/llm_baseline.py`) | ✅ harness; LLM column needs one run with `ANTHROPIC_API_KEY` |
 | `kevin live` (ssh / stdin / replay, rolling detectors, live page), `kevin ask`, IRQ latency, per-CPU view | ✅ live run against QNX 8.0 on QEMU (`target/vm/qnx.sh live`): reports the inversion as it happens; IRQ latency found on a real capture |
 | `kevin whatif` priority simulator (Tier 3, approximate, terminal + HTML) | ✅ unchanged replay reproduces all 17 sample traces |
-| Eval harness (`eval/run_eval.py`) | ✅ **13 real QNX 8.0 captures: 12/12 found, 0 false positives**, plus 17 synthetic |
+| Eval harness (`eval/run_eval.py`) | ✅ **17 real QNX 8.0 captures: 14/14 found, 0 false positives**, plus 17 synthetic |
 | Target side: `kevin-export` (libtraceparser), `armctl`, bug zoo, `capture.sh` | ✅ built with `qcc`, running on QNX 8.0 (QEMU aarch64 on a Mac: `target/vm/qnx.sh`, [setup](docs/setup-qnx-mac.md)); exporter calibrated against real traces |
 
 `traces/real/` holds **real QNX 8.0 captures** (`procnto-smp-instr` on QEMU aarch64, 4 CPUs, each
@@ -77,7 +77,7 @@ recorded bug) shows why the fix must be inheritance rather than priority tweaks:
 alone only cuts the inversion from 8 to 2 occurrences, because `sensor_reader` also preempts `logger`;
 lowering both resolves it but makes `sensor_reader` miss its own deadlines.
 
-## Eval on real QNX 8.0 captures (13 scenarios)
+## Eval on real QNX 8.0 captures (17 scenarios)
 
 Captured with `target/vm/qnx.sh capture <scenario> 3` on QNX 8.0 under QEMU, exported by `kevin-export`,
 each labelled with its ground truth (`traces/real/*/labels.yaml`). `python eval/run_eval.py traces/real`:
@@ -85,20 +85,25 @@ each labelled with its ground truth (`traces/real/*/labels.yaml`). `python eval/
 | detector | TP | FP | FN | precision | recall |
 |---|---:|---:|---:|---:|---:|
 | deadlock | 1 | 0 | 0 | 1.00 | 1.00 |
+| irq_latency | 1 | 0 | 0 | 1.00 | 1.00 |
 | jitter | 1 | 0 | 0 | 1.00 | 1.00 |
-| missed_deadline | 3 | 0 | 0 | 1.00 | 1.00 |
+| missed_deadline | 4 | 0 | 0 | 1.00 | 1.00 |
 | msg_deadlock | 2 | 0 | 0 | 1.00 | 1.00 |
 | priority_inversion | 2 | 0 | 0 | 1.00 | 1.00 |
 | slow_ipc | 2 | 0 | 0 | 1.00 | 1.00 |
 | starvation | 1 | 0 | 0 | 1.00 | 1.00 |
-| **all** | 12 | 0 | 0 | 1.00 | 1.00 |
+| **all** | 14 | 0 | 0 | 1.00 | 1.00 |
 
-The three clean runs (`zoo-clean`, `zoo-inherit-ok`, `armctl-fixed`) report no bugs; `zoo-inherit-ok`
-reports the healthy priority inheritance as info. Honest caveats: 13 traces is small, every scenario
+The clean runs (`zoo-clean`, `zoo-inherit-ok`, `zoo-irq-ok`, `armctl-fixed`) report no bugs;
+`zoo-inherit-ok` reports the healthy priority inheritance as info. Two scenarios were also captured
+**unpinned on 4 CPUs** (`*-smp`): there `low` can run on a free CPU, so KEVIN correctly reports no
+inversion (it only counts time when every CPU `low` may use is busy with higher-priority work), while
+`armctl` on 4 CPUs misses deadlines as `control_loop` migrates (7,000 migrations in 3 s). Honest caveats: 13 traces is small, every scenario
 was written by us, and QEMU's coarse timer meant several scenarios had to trigger their bug by a
 handshake rather than by timing (see the comments in `target/zoo/*.c`). The first real captures also
 corrected KEVIN in a dozen places (kernel-call encoding, mutex owner words, COMM message events, idle
-threads, signalling semaphores...): see CLAUDE.md §14. No interrupt-latency scenario has been captured yet.
+threads, signalling semaphores...): see CLAUDE.md §14. The interrupt scenario attaches its own handler
+thread to the disk's interrupt (QNX 8.0 refuses a second attach to the clock).
 
 ## Eval (synthetic traces, 17 scenarios)
 

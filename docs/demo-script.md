@@ -56,8 +56,8 @@ kevin check traces/real/armctl-fixed -c kevin.example.yaml --fail-on high; echo 
 
 ## 5. Honest numbers (2:20–2:45)
 
-- Show: the eval table on **13 real QNX 8.0 captures** (12/12 found, 0 false positives; the three
-  clean runs stay clean) and the robustness table (events dropped at
+- Show: the eval table on **17 real QNX 8.0 captures** (14/14 found, 0 false positives; the clean
+  runs stay clean, and unpinned 4-CPU runs show no false inversion) and the robustness table (events dropped at
   random: precision stays 0.96 at 1% loss, because impossible state sequences become "unknown"
   instead of guesses). Then the LLM-alone vs KEVIN table: the raw LLM gets a 1,200-event excerpt
   centred on the bug; KEVIN gets the whole trace and cites only real events.

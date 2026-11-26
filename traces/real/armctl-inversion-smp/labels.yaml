@@ -1,0 +1,8 @@
+# Real capture: QNX 8.0 on QEMU aarch64 (TCG, 4 CPUs), NOT pinned (KEVIN_CPU=all).
+# No inversion (logger runs on a free CPU), but control_loop misses deadlines while migrating.
+scenario: armctl-inversion-smp
+source: real
+expected:
+  - kind: missed_deadline
+    threads: [armctl/control_loop]
+also_ok: [jitter, missed_deadline]
