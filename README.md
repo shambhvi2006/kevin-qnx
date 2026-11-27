@@ -205,3 +205,8 @@ eval/            run_eval.py (precision/recall), llm_baseline.py (LLM alone vs K
 examples/ci/     GitHub Actions workflow using `kevin check`
 tests/           pytest, synthetic fixtures, no QNX needed
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). QNX, the QNX SDP and `libtraceparser` are not included and are covered by
+QNX's own licence terms.
