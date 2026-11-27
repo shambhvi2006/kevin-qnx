@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KEVIN live</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --ink: #1d2430; --muted: #5d6878; --line: #dde2e8; --accent: #6b3fd4;
+  --high: #c62f2f; --medium: #c07a00; --low: #2a7fb0; --info: #2c8a4f;
+  --s-running: #2e9e5b; --s-ready: #e9a21b; --s-lock: #d64545; --s-msg: #8a5cd6;
+  --s-receive: #9bb8e0; --s-sleep: #cfd5dc; --s-other: #a0a7b1;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151b; --panel: #1a1f27; --ink: #e5e9f0; --muted: #98a2b3; --line: #2c3340; --accent: #a58bff;
+          --s-receive: #4b6a94; --s-sleep: #3a424e; --s-other: #6b7380; }
+}
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+header { display: flex; gap: 18px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.logo { font-weight: 800; letter-spacing: .08em; color: var(--accent); font-size: 20px; }
+.muted { color: var(--muted); font-size: 13px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--info); display: inline-block; margin-right: 6px; }
+.dot.stale { background: var(--muted); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 0; }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+section { padding: 12px 16px; min-width: 0; }
+canvas { width: 100%; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+aside { border-left: 1px solid var(--line); background: var(--panel); min-height: calc(100vh - 50px); }
+.f { padding: 10px 14px; border-bottom: 1px solid var(--line); animation: pop .6s ease-out; }
+@keyframes pop { from { background: rgba(198, 47, 47, .18); } to { background: transparent; } }
+.sev { font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 1px 7px; border-radius: 8px; color: #fff; }
+.sev.high { background: var(--high); } .sev.medium { background: var(--medium); } .sev.low { background: var(--low); } .sev.info { background: var(--info); }
+.t { font-weight: 600; margin: 4px 0; }
+.e { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.empty { padding: 16px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">KEVIN</span><span class="muted">live</span>
+  <span class="muted"><span id="dot" class="dot stale"></span><span id="status">waiting for events…</span></span>
+</header>
+<main>
+  <section>
+    <canvas id="lanes" height="300"></canvas>
+    <div class="legend" id="legend"></div>
+  </section>
+  <aside id="findings"><div class="empty">No findings yet.</div></aside>
+</main>
+<script>
+(function () {
+  "use strict";
+  var css = getComputedStyle(document.documentElement);
+  function v(n) { return css.getPropertyValue(n).trim(); }
+  var COLOR = { RUNNING: v("--s-running"), READY: v("--s-ready"), MUTEX: v("--s-lock"), SEM: v("--s-lock"),
+    CONDVAR: v("--s-lock"), JOIN: v("--s-lock"), SEND: v("--s-msg"), REPLY: v("--s-msg"),
+    RECEIVE: v("--s-receive"), NANOSLEEP: v("--s-sleep"), INTR: v("--s-sleep") };
+  var HEIGHT = { RUNNING: 1, READY: 0.55, RECEIVE: 0.22, NANOSLEEP: 0.22, INTR: 0.22 };
+  var legend = [["RUNNING", "running"], ["READY", "ready"], ["MUTEX", "mutex/sem/condvar"],
+    ["SEND", "send/reply"], ["RECEIVE", "receive"], ["NANOSLEEP", "sleep"]];
+  document.getElementById("legend").innerHTML = legend.map(function (l) {
+    return '<span><i style="background:' + COLOR[l[0]] + '"></i>' + l[1] + "</span>";
+  }).join("");
+  var seen = {};
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  function draw(st) {
+    var cv = document.getElementById("lanes"), ctx = cv.getContext("2d");
+    var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, LH = 26, LW = Math.min(190, W * 0.35);
+    var H = Math.max(60, st.lanes.length * LH + 24);
+    cv.style.height = H + "px"; cv.width = W * dpr; cv.height = H * dpr; ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = "12px " + v("--mono");
+    var span = st.lanes_ms || 500, x0 = LW + 8, pw = W - x0 - 8;
+    st.lanes.forEach(function (lane, i) {
+      var y = 8 + i * LH;
+      ctx.fillStyle = v("--muted"); ctx.fillText(lane.thread, 8, y + 16, LW - 8);
+      lane.segs.forEach(function (s) {
+        var h = (HEIGHT[s[2]] || 0.35) * (LH - 8);
+        ctx.fillStyle = COLOR[s[2]] || v("--s-other");
+        ctx.fillRect(x0 + (s[0] / span) * pw, y + (LH - 6) - h, Math.max(1, (s[1] / span) * pw), h);
+      });
+    });
+    ctx.fillStyle = v("--muted");
+    ctx.fillText("last " + span + " ms of trace time  →  now", x0, H - 4);
+  }
+
+  function findings(st) {
+    var el = document.getElementById("findings");
+    if (!st.findings.length) { el.innerHTML = '<div class="empty">No findings yet.</div>'; return; }
+    el.innerHTML = st.findings.map(function (f) {
+      var isNew = !seen[f.id]; seen[f.id] = true;
+      return '<div class="f"' + (isNew ? "" : ' style="animation:none"') + '><span class="sev ' + esc(f.severity) + '">' + esc(f.severity) +
+        '</span> <span class="e">' + esc(f.kind) + " · first at " + esc(f.first_seen_ms) + " ms · " + esc(f.windows) + " windows</span>" +
+        '<div class="t">' + esc(f.title) + '</div><div class="e">evidence: ' + f.evidence.map(function (i) { return "#" + i; }).join(" ") + "</div></div>";
+    }).join("");
+  }
+
+  var lastCount = -1;
+  function poll() {
+    fetch("state.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (st) {
+      if (st.lanes) {
+        draw(st); findings(st);
+        var live = st.received !== lastCount; lastCount = st.received;
+        document.getElementById("dot").className = "dot" + (live ? "" : " stale");
+        document.getElementById("status").textContent = st.received + " events · trace time " + st.now_ms +
+          " ms · window " + st.window_ms + " ms" + (st.synthetic ? " · synthetic trace" : "") + (live ? "" : " · stream idle");
+      }
+    }).catch(function () {
+      document.getElementById("dot").className = "dot stale";
+      document.getElementById("status").textContent = "kevin live is not running";
+    }).finally(function () { setTimeout(poll, 400); });
+  }
+  poll();
+})();
+</script>
+</body>
+</html>

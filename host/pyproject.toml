@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "kevin"
 version = "0.1.0"
 description = "KEVIN (Kernel EVent INterpreter): finds real-time bugs in QNX 8.0 kernel traces"
-readme = "../README.md"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["pyyaml>=6"]
 
