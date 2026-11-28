@@ -1,0 +1,13 @@
+{
+  "key": "2c12742ce3afc232",
+  "scenario": "zoo-irq",
+  "answer": {
+    "bugs": [],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 78078,
+      "output_tokens": 15366
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "key": "63d79a86141e751f",
+  "scenario": "zoo-msg-deadlock",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "msg_deadlock",
+        "threads": [
+          "zoo_msg_deadlock/srv_a_main",
+          "zoo_msg_deadlock/srv_b_main"
+        ],
+        "evidence": [
+          8232,
+          8234,
+          8236,
+          8237,
+          8239
+        ],
+        "explanation": "zoo_msg_deadlock/srv_a_main sends a message to zoo_msg_deadlock/srv_b_main and blocks in THREPLY waiting for a response. zoo_msg_deadlock/srv_b_main receives the message and in turn attempts to MsgSend back to zoo_msg_deadlock/srv_a_main, entering THSEND state and causing an unresolvable IPC deadlock cycle."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 80329,
+      "output_tokens": 2272
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

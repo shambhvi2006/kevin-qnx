@@ -1,0 +1,13 @@
+{
+  "key": "baa68d6ebe651017",
+  "scenario": "zoo-inherit-ok",
+  "answer": {
+    "bugs": [],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 80211,
+      "output_tokens": 2637
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

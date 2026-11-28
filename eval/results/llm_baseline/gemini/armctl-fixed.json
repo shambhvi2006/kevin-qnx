@@ -1,0 +1,13 @@
+{
+  "key": "b43031310a8a57cf",
+  "scenario": "armctl-fixed",
+  "answer": {
+    "bugs": [],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 79098,
+      "output_tokens": 6343
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

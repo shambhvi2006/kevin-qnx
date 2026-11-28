@@ -1,0 +1,34 @@
+{
+  "key": "0ff06b7d5e532520",
+  "scenario": "zoo-inversion",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "priority_inversion",
+        "threads": [
+          "zoo_inversion/high",
+          "zoo_inversion/mid",
+          "zoo_inversion/low"
+        ],
+        "evidence": [
+          15885,
+          15886,
+          15888,
+          15889,
+          15892,
+          15908,
+          15910,
+          15917,
+          15918
+        ],
+        "explanation": "High-priority thread zoo_inversion/high (priority 40) blocks on semaphore 0x1b61df2018 waiting for low-priority thread zoo_inversion/low (priority 10) to post it. However, low-priority wakes medium-priority thread zoo_inversion/mid (priority 20), which runs and preempts low-priority for ~8 ms. Because semaphores do not provide priority inheritance, high-priority is kept waiting while medium-priority executes."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 78520,
+      "output_tokens": 2247
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

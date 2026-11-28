@@ -6,9 +6,10 @@ and what to say.
 
 ## Generated version
 
-`python docs/video/make_video.py` builds a narrated 2:40 version of this script from real outputs
-(real QNX 8.0 traces, real reports, macOS `say` narration) into `out/video/kevin-demo.mp4`. Needs Chrome
-and ffmpeg. Record your own voice over it, or use it as is.
+`docs/video/setup.sh` once, then `out/tts/venv/bin/python docs/video/make_video.py`, builds a narrated
+~3-minute version of this script into `out/video/kevin-demo.mp4`: animated split-screen scenes
+(`docs/video/scenes.html`, rendered frame by frame in Chrome) beside real outputs from the real QNX 8.0
+traces, with Kokoro-82M narration and captions. Needs Chrome and ffmpeg.
 
 ## Before recording
 

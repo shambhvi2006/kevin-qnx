@@ -1,0 +1,34 @@
+{
+  "key": "8c39be698dfd6396",
+  "scenario": "armctl-inversion-smp",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "priority_inversion",
+        "threads": [
+          "armctl/control_loop",
+          "armctl/logger",
+          "armctl/telemetry"
+        ],
+        "evidence": [
+          7483,
+          7489,
+          7500,
+          7501,
+          7532,
+          7542,
+          7544,
+          7547,
+          7548
+        ],
+        "explanation": "High-priority thread armctl/control_loop (prio 40) blocks in THSEM on semaphore 0x41ee59b040 held by low-priority thread armctl/logger (prio 10). Because semaphores do not support priority inheritance, armctl/logger is not boosted, allowing intermediate-priority threads such as armctl/telemetry (prio 20) to run while armctl/control_loop remains blocked."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 81435,
+      "output_tokens": 11710
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "key": "617f42b113a86dca",
+  "scenario": "zoo-irq-ok",
+  "answer": {
+    "bugs": [],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 78634,
+      "output_tokens": 2334
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

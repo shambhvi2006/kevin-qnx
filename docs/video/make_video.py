@@ -1,166 +1,124 @@
 #!/usr/bin/env python3
-"""Build the KEVIN demo video (about 3 minutes) from real outputs, offline, on a Mac.
+"""Build the KEVIN demo video: animated split-screen scenes, real outputs, neural narration.
 
-Every terminal frame is the real output of the command it shows, run now on the real QNX 8.0
-captures in traces/real/. Report frames are headless-Chrome screenshots of real KEVIN reports.
-Narration uses macOS `say`. Needs: Google Chrome, ffmpeg, the `kevin` CLI (host venv).
+Every terminal in the video is the real output of the command it shows, run now on the real QNX 8.0
+captures in traces/real/. Report panes are real KEVIN reports. Animations (docs/video/scenes.html)
+explain each step; Chrome renders them frame by frame (via Playwright), so scrolling is smooth.
+Narration: Kokoro-82M (Apache-2.0) when docs/video/setup.sh has installed it, else macOS `say`.
 
-    python docs/video/make_video.py            # -> out/video/kevin-demo.mp4
-    KEVIN_VOICE=Daniel python docs/video/make_video.py
+    docs/video/setup.sh                                   # once: venv + Kokoro model (about 350 MB)
+    out/tts/venv/bin/python docs/video/make_video.py      # -> out/video/kevin-demo.mp4
+    KEVIN_VOICE=am_michael ... make_video.py              # another Kokoro voice
 """
 
 from __future__ import annotations
 
 import gzip
 import html
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "out" / "video"
 WORK = OUT / "work"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-VOICE = os.environ.get("KEVIN_VOICE", "Samantha")
-RATE = os.environ.get("KEVIN_RATE", "178")
-W, H, FPS = 1920, 1080, 30
+MODELS = ROOT / "out" / "tts" / "models"
+FPS = 30
+SR = 24000
+VOICE = os.environ.get("KEVIN_VOICE", "af_heart")
+SPEED = float(os.environ.get("KEVIN_SPEED", "1.18"))
+REPO = "github.com/shambhvi2006/kevin-qnx"
 CFG = ["-c", "kevin.example.yaml"]
-REPO_URL = "github.com/shambhvi2006/kevin-qnx"
+CHAPTERS = ["Problem", "Pipeline", "Find", "Explain", "Microkernel", "What-if", "Proof", "Results", "More"]
+GAP = 0.32    # silence between narrated sentences
+LEAD = 0.35   # silence before the first sentence of a scene
 
-CSS = """
-*{box-sizing:border-box} html,body{margin:0;width:1920px;height:1080px;overflow:hidden}
-body{background:#0f1117;color:#e6e6e6;font-family:-apple-system,Helvetica,Arial,sans-serif}
-.term{position:absolute;inset:56px 70px 56px 70px;background:#161b22;border-radius:14px;
-  box-shadow:0 10px 40px #0008;overflow:hidden}
-.bar{height:44px;background:#21262d;display:flex;align-items:center;padding-left:18px;gap:10px}
-.dot{width:14px;height:14px;border-radius:50%} .t{color:#8b949e;font-size:18px;margin-left:16px}
-pre{margin:0;padding:26px 30px;font:FONTpx/1.38 Menlo,monospace;white-space:pre-wrap;color:#d6dde6}
-.cmd{color:#7ee787} .hi{color:#ff7b72;font-weight:bold} .ok{color:#56d364;font-weight:bold}
-.cap{position:absolute;left:70px;bottom:14px;color:#8b949e;font-size:20px}
-.title{display:flex;flex-direction:column;justify-content:center;height:100%;padding:0 150px}
-.k{font-size:150px;font-weight:800;letter-spacing:6px;color:#a371f7;margin:0}
-.sub{font-size:44px;color:#c9d1d9;margin:6px 0 50px} .tag{font-size:40px;line-height:1.5}
-.tag b{color:#fff} .muted{color:#8b949e;font-size:30px;margin-top:40px}
-table{border-collapse:collapse;font-size:34px;margin-top:30px} td,th{padding:12px 34px;text-align:left}
-th{color:#8b949e;font-weight:600;border-bottom:2px solid #30363d} td.n{text-align:right}
-tr.all td{border-top:2px solid #30363d;font-weight:800;color:#fff} h2{font-size:56px;margin:0}
-"""
+# scene, chapter index, narration (one caption per sentence group), extra seconds after the last cue
+SCRIPT: list[tuple[str, int, list[str], float]] = [
+    ("hook", 0, ["This robot arm controller runs on QNX 8, with a one millisecond deadline.",
+                 "But every few seconds, it's late.",
+                 "The kernel trace has the answer, buried in a hundred and eight thousand events.",
+                 "Where do you even start?"], 0.6),
+    ("logo", 0, ["Meet KEVIN, the Kernel Event Interpreter.", "System Profiler shows you everything.",
+                 "KEVIN tells you what's wrong."], 0.5),
+    ("pipeline", 1, ["On the target, tracelogger records every scheduling decision, kernel call and message.",
+                     "Our exporter, built on QNX's trace parser library, turns it into JSON.",
+                     "On your laptop, KEVIN rebuilds every thread's state.",
+                     "Detectors find the bugs. An LLM only explains them, and a validator checks every claim."], 0.6),
+    ("find", 2, ["One command.", "KEVIN finds a high-severity priority inversion, and links the missed deadlines to it.",
+                 "Here's what happened. The logger, at priority ten, takes a semaphore.",
+                 "Telemetry, at priority twenty, preempts it.",
+                 "Then the control loop, at priority forty, needs the same semaphore, and blocks.",
+                 "The logger never gets the CPU back, so the control loop waits six milliseconds.",
+                 "Semaphores have no owner, so QNX can't apply priority inheritance."], 0.8),
+    ("explain", 3, ["The report shows it on a timeline: blocked in red, running in green, waiting in amber.",
+                    "Every sentence of the explanation cites real trace events.",
+                    "If an LLM rewrites it, a validator rejects anything not in the evidence, and KEVIN falls back to its template.",
+                    "And the fix comes as C code: a priority inheritance mutex."], 0.8),
+    ("msg", 4, ["This next bug only exists on a microkernel.",
+                "In QNX, message send is synchronous: the client blocks until the server replies.",
+                "The motor server sends to the safety monitor, which sends back to the motor server.",
+                "Now each waits for the other. Forever. And the control loop stalls behind them.",
+                "KEVIN understands QNX messaging, and draws the cycle in red."], 0.8),
+    ("whatif", 5, ["Before you rebuild, try a fix in simulation.",
+                   "What if telemetry ran at priority eight? KEVIN replays the recorded CPU demand with the new priority.",
+                   "The inversion drops from eight times to two, but the sensor reader still preempts the logger.",
+                   "Priority tweaks move the problem around. Inheritance fixes it."], 0.8),
+    ("proof", 6, ["So apply the real fix, capture a new trace, and diff the two.",
+                  "Worst response time falls from eight point one milliseconds to half a millisecond.",
+                  "Deadline misses: twenty-three, down to zero.",
+                  "Fix verified. And kevin check fails your CI build if the bug ever comes back."], 3.6),
+    ("results", 7, [], 0.8),   # filled in main(): depends on whether the LLM benchmark has run
+    ("more", 8, ["It also measures interrupt latency on QNX 8's interrupt threads.",
+                 "It watches a live target, and reports the bug as it happens.",
+                 "And you can ask it questions. Every answer cites its events."], 1.2),
+    ("outro", 8, ["KEVIN is open source, with a fifteen-minute codelab.", "Find the bug. Prove the fix."], 1.6),
+]
 
-
-def run(cmd: list[str], **kw) -> str:
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, **kw)
-    return re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
-
-
-def shot(name: str, body: str, font: int = 24) -> Path:
-    page = WORK / f"{name}.html"
-    page.write_text(f"<!doctype html><meta charset=utf-8><style>{CSS.replace('FONT', str(font))}"
-                    f"</style><body>{body}</body>")
-    png = WORK / f"{name}.png"
-    subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-                    "--force-device-scale-factor=1", f"--window-size={W},{H}",
-                    f"--screenshot={png}", page.as_uri()], capture_output=True, check=True)
-    return png
-
-
-def report_shot(name: str, html_path: Path, height: int) -> Path:
-    png = WORK / f"{name}.png"
-    subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-                    "--force-device-scale-factor=1.25", f"--window-size=1536,{int(height / 1.25)}",
-                    "--virtual-time-budget=4000", f"--screenshot={png}", html_path.as_uri()],
-                   capture_output=True, check=True)
-    return png
-
-
-def term(name: str, title: str, blocks: list[tuple[str, str]], caption: str = "", font: int = 24,
-         marks: dict[str, str] | None = None) -> Path:
-    parts = []
-    for cmd, out in blocks:
-        text = html.escape(out.rstrip())
-        for word, cls in (marks or {}).items():
-            text = text.replace(html.escape(word), f'<span class="{cls}">{html.escape(word)}</span>')
-        parts.append(f'<span class="cmd">$ {html.escape(cmd)}</span>\n{text}\n')
-    body = (f'<div class="term"><div class="bar"><span class="dot" style="background:#ff5f56"></span>'
-            f'<span class="dot" style="background:#ffbd2e"></span><span class="dot" '
-            f'style="background:#27c93f"></span><span class="t">{html.escape(title)}</span></div>'
-            f'<pre>{"".join(parts)}</pre></div><div class="cap">{html.escape(caption)}</div>')
-    return shot(name, body, font)
+SAY = [(r"\bQNX 8\b", "Q N X eight"), (r"\bQNX\b", "Q N X"), (r"\bLLM\b", "L L M"), (r"\bCI\b", "C I"),
+       (r"\bJSON\b", "jason"), (r"\bKEVIN\b", "Kevin"), (r"kevin check", "Kevin check")]
 
 
-def clip(lines: str, keep: int, width: int = 130) -> str:
-    out = []
-    for ln in lines.splitlines():
-        if not ln.strip() and out and not out[-1].strip():
-            continue
-        out.append(ln if len(ln) <= width else ln[: width - 1] + "…")
-    return "\n".join(out[:keep])
+def spoken(text: str) -> str:
+    for a, b in SAY:
+        text = re.sub(a, b, text)
+    return text
 
 
-def narrate(name: str, text: str) -> tuple[Path, float]:
-    aiff = WORK / f"{name}.aiff"
-    subprocess.run(["say", "-v", VOICE, "-r", RATE, "-o", str(aiff), text], check=True)
-    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                "-of", "csv=p=0", str(aiff)], capture_output=True, text=True,
-                               check=True).stdout.strip())
-    return aiff, dur
+def sh(cmd: list[str]) -> str:
+    kevin = shutil.which("kevin") or str(ROOT / "host" / ".venv" / "bin" / "kevin")
+    if cmd[0] == "kevin":
+        cmd = [kevin, *cmd[1:]]
+    elif cmd[0] == "python":
+        cmd = [str(ROOT / "host" / ".venv" / "bin" / "python"), *cmd[1:]]
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                       env={**os.environ, "ANTHROPIC_API_KEY": "", "GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""})
+    return re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr), r.returncode
 
 
-def segment(i: int, png: Path, text: str, scroll: tuple[int, int] | None = None) -> Path:
-    aiff, dur = narrate(f"s{i:02d}", text)
-    d = dur + 0.9
-    if scroll:  # tall screenshot: crop a 1080-high window that glides from y0 to y1
-        y0, y1 = scroll
-        vf = (f"scale={W}:-2,crop={W}:{H}:0:'{y0}+({y1}-{y0})*min(max((t-1.5)/({d}-3),0),1)'")
-    else:
-        vf = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x0f1117"
-    vf += f",fps={FPS},format=yuv420p,fade=in:st=0:d=0.35,fade=out:st={d - 0.35:.2f}:d=0.35"
-    mp4 = WORK / f"s{i:02d}.mp4"
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", str(FPS), "-i", str(png),
-                    "-i", str(aiff), "-filter_complex", f"[0:v]{vf}[v];[1:a]adelay=300|300,apad[a]",
-                    "-map", "[v]", "-map", "[a]", "-t", f"{d:.2f}", "-c:v", "libx264", "-preset", "medium",
-                    "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", str(mp4)], check=True)
-    print(f"  segment {i:2d}: {d:5.1f} s  {png.name}")
-    return mp4
-
-
-def main() -> None:
-    WORK.mkdir(parents=True, exist_ok=True)
-    real = "traces/real"
-    inv, fixed, dl, irq = (f"{real}/armctl-inversion", f"{real}/armctl-fixed",
-                           f"{real}/armctl-msg-deadlock", f"{real}/zoo-irq")
-    print("rendering reports and terminal frames from real runs...")
-    for name, tr in (("inv", inv), ("dl", dl), ("irq", irq)):
-        run(["kevin", "analyze", tr, *CFG, "--offline", "--html", str(WORK / f"{name}.html")])
-
-    with gzip.open(ROOT / inv / "trace.jsonl.gz", "rt") as fh:
-        raw = [next(fh) for _ in range(60100)][60080:60096]
-    analyze = run(["kevin", "analyze", inv, *CFG, "--offline"])
-    whatif = run(["kevin", "whatif", inv, "--set", "telemetry.prio=8", *CFG])
-    diff = run(["kevin", "diff", inv, fixed, *CFG])
-    chk_ok = run(["kevin", "check", fixed, *CFG, "--fail-on", "high"])
-    rc_ok = subprocess.run(["kevin", "check", fixed, *CFG, "--fail-on", "high"], cwd=ROOT,
-                           capture_output=True).returncode
-    rc_bad = subprocess.run(["kevin", "check", inv, *CFG, "--fail-on", "high"], cwd=ROOT,
-                            capture_output=True).returncode
-
-    frames = {}
-    frames["title"] = shot("title", (
-        '<div class="title"><p class="k">KEVIN</p><p class="sub">Kernel EVent INterpreter for QNX 8.0</p>'
-        '<div class="tag">System Profiler shows you <b>everything</b>.<br>KEVIN tells you '
-        '<b>what\'s wrong</b>, and proves the fix.</div>'
-        '<div class="muted">Every frame in this video is real output from real QNX 8.0 traces.</div></div>'))
-    frames["raw"] = term("raw", "armctl-inversion/trace.jsonl.gz  (107,976 events)",
-                         [("zcat traces/real/armctl-inversion/trace.jsonl.gz | sed -n 60081,60096p",
-                           "".join(raw))], "Captured with tracelogger on QNX 8.0, exported by kevin-export "
-                         "(built on QNX libtraceparser)", font=17)
-    frames["analyze"] = term("analyze", "kevin analyze", [(f"kevin analyze {inv} -c kevin.example.yaml",
-                             clip(analyze, 26, 118))], font=22,
-                             marks={"HIGH": "hi", "Priority inversion": "hi"})
-    frames["whatif"] = term("whatif", "kevin whatif", [(f"kevin whatif {inv} --set telemetry.prio=8",
-                            clip(whatif, 24, 400))], "Simulation, approximate: labelled as such", font=21,
-                            marks={"(occurrences 8 -> 2)": "hi", "No improvement predicted": "hi"})
+# ---------------------------------------------------------------- data from real runs
+def gather() -> dict:
+    inv, fixed = "traces/real/armctl-inversion", "traces/real/armctl-fixed"
+    print("running KEVIN on the real traces...")
+    analyze, _ = sh(["kevin", "analyze", inv, *CFG, "--offline"])
+    lines = analyze.splitlines()
+    # show finding [1] in full and the header of [2]: what fits on screen
+    cut = next((i + 2 for i, ln in enumerate(lines) if ln.startswith("[2]")), len(lines))
+    fix = next((i for i, ln in enumerate(lines[:cut]) if ln.strip().startswith("How to fix")), None)
+    two = next((i for i, ln in enumerate(lines) if ln.startswith("[2]")), None)
+    if fix is not None and two is not None and fix < two:  # the C snippet is shown in the report scene
+        lines = lines[:fix + 2] + ["           … plus a C fix snippet", ""] + lines[two:]
+        cut = fix + 4 + 2
+    lines = [ln for ln in lines if not ln.strip().startswith(
+        ("window:", "threads:", "evidence:", "metrics:", "holder_found_by", "inverting_thread", "note:"))]
+    cut = next((i + 2 for i, ln in enumerate(lines) if ln.startswith("[2]")), len(lines))
+    whatif, _ = sh(["kevin", "whatif", inv, "--set", "telemetry.prio=8", *CFG])
+    diff, _ = sh(["kevin", "diff", inv, fixed, *CFG])
     dl_ = diff.splitlines()
     keep, on = [], False
     for ln in dl_:
@@ -168,83 +126,222 @@ def main() -> None:
             on = True
         elif ln.startswith(("Unchanged", "Per-thread")):
             on = False
-        if on or "FIX VERIFIED" in ln:
+        if on:
             keep.append(ln)
-    ci = dl_.index("  armctl/control_loop") if "  armctl/control_loop" in dl_ else -1
-    if ci >= 0:
-        block = [dl_[ci]] + [x for x in dl_[ci + 1:ci + 8] if x.startswith("      ")][:4]
-        keep[-1:-1] = ["", "Per-thread timing, before -> after"] + block
-    frames["diff"] = term("diff", "kevin diff + kevin check", [
-        (f"kevin diff {inv} {fixed}", clip("\n".join(keep), 16, 118)),
-        (f"kevin check {fixed} --fail-on high; echo $?", chk_ok.splitlines()[0] + f"\n{rc_ok}"),
-        (f"kevin check {inv} --fail-on high >/dev/null; echo $?", str(rc_bad))], font=22,
-        marks={"FIX VERIFIED": "ok", "8141 -> 516": "ok", "23 -> 0": "ok"})
-    rows = [("priority inversion", 2), ("QNX message-passing deadlock", 2), ("lock deadlock", 1),
-            ("missed deadline / skipped periods", 4), ("jitter", 1), ("slow IPC", 2), ("starvation", 1),
-            ("interrupt latency", 1)]
-    trs = "".join(f"<tr><td>{n}</td><td class=n>{k}</td><td class=n>0</td><td class=n>0</td></tr>"
-                  for n, k in rows)
-    frames["eval"] = shot("eval", (
-        '<div class="title"><h2>17 real QNX 8.0 captures</h2><table><tr><th>detector</th><th>found</th>'
-        f'<th>false positives</th><th>missed</th></tr>{trs}<tr class=all><td>all</td><td class=n>14</td>'
-        '<td class=n>0</td><td class=n>0</td></tr></table><div class="muted">Clean runs stay clean, '
-        'including unpinned 4-CPU runs. python eval/run_eval.py traces/real</div></div>'))
-    frames["end"] = shot("end", (
-        f'<div class="title"><p class="k">KEVIN</p><div class="tag"><b>{REPO_URL}</b><br>'
-        'Codelab: find and fix a priority inversion on QNX in 15 minutes<br>MIT licensed · works offline'
-        '</div><div class="muted">Detectors decide. The LLM only explains. Every claim cites the trace.'
-        '</div></div>'))
-    inv_png = report_shot("inv_report", WORK / "inv.html", 2000)
-    dl_png = report_shot("dl_report", WORK / "dl.html", 2700)
-    irq_png = report_shot("irq_report", WORK / "irq.html", 1900)
+    if "  armctl/control_loop" in dl_:
+        ci = dl_.index("  armctl/control_loop")
+        keep += ["", "Per-thread timing, before -> after", dl_[ci]] + [x for x in dl_[ci + 1:ci + 6] if x.startswith("      ")]
+    keep += ["", next((ln for ln in dl_ if "FIX VERIFIED" in ln), "")]
+    chk, rc_ok = sh(["kevin", "check", fixed, *CFG, "--fail-on", "high"])
+    _, rc_bad = sh(["kevin", "check", inv, *CFG, "--fail-on", "high"])
+    ask, _ = sh(["kevin", "ask", inv, "why was control_loop late?", *CFG, "--offline"])
+    ask = "\n".join([ln for ln in ask.splitlines() if ln.strip() and not ln.startswith("[offline")][:2])
+    with gzip.open(ROOT / inv / "trace.jsonl.gz", "rt") as fh:
+        raw = [ln.rstrip() for i, ln in zip(range(60400), fh, strict=False) if i >= 60000]
+    live = []
+    for m in re.finditer(r"<text[^>]*>(.*?)</text>", (ROOT / "docs/img/terminal-live.svg").read_text()):
+        live.append(html.unescape(re.sub(r"<[^>]+>", "", m.group(1))))
+    ev, _ = sh(["python", "eval/run_eval.py", "traces/real", "--config", "kevin.example.yaml"])
+    names = {"priority_inversion": "priority inversion", "msg_deadlock": "QNX message-passing deadlock",
+             "deadlock": "lock deadlock", "missed_deadline": "missed deadline / skipped periods",
+             "jitter": "jitter", "slow_ipc": "slow IPC", "starvation": "starvation", "irq_latency": "interrupt latency"}
+    rows = []
+    for k, label in names.items():
+        m = re.search(rf"^\| {k} \| (\d+) \| (\d+) \| (\d+) \|", ev, re.M)
+        if m:
+            rows.append([label, int(m.group(1)), int(m.group(2)), int(m.group(3))])
+    return {"analyze": "\n".join(lines[:cut]).rstrip(), "whatif": whatif.rstrip(), "diff": "\n".join(keep),
+            "check_ok": chk.splitlines()[0] + f"\n{rc_ok}", "rc_bad": rc_bad, "ask": ask, "raw": raw,
+            "live": "\n".join(live[1:]), "eval": rows, "repo": REPO, "llm": llm_results()}
 
-    script = [
-        (frames["title"], "A robot arm controller on QNX 8.0 misses its one millisecond deadline. The kernel "
-         "trace holds the answer, but it is a hundred and eight thousand events from a hundred and "
-         "forty nine threads. Where do you even start? This is KEVIN, the kernel event interpreter. "
-         "System Profiler shows you everything. KEVIN tells you what's wrong.", None),
-        (frames["raw"], "This is the raw trace, captured with trace logger on a real QNX 8.0 target, and "
-         "converted by kevin export, a small tool built on QNX's own trace parser library.", None),
-        (frames["analyze"], "One command. KEVIN rebuilds every thread's state over time, then runs "
-         "deterministic detectors. It finds one root cause, a priority inversion, and links the missed "
-         "deadlines to it.", None),
-        (inv_png, "The report shows why. Control loop, at priority forty, is blocked on a semaphore held "
-         "by the logger, at priority ten. The logger is ready to release it, but telemetry, at priority "
-         "twenty, keeps the CPU. Semaphores have no owner, so QNX cannot apply priority inheritance. "
-         "Every sentence cites trace event numbers, and the fix comes as C code. Detectors decide. A "
-         "language model may only rephrase, and a validator rejects any claim that cites evidence that "
-         "isn't there.", (0, 900)),
-        (dl_png, "This bug only exists on a microkernel. Two servers send messages to each other. Each "
-         "one is blocked waiting for the other to reply, forever. KEVIN understands QNX message "
-         "passing, and draws the cycle in red.", (0, 1580)),
-        (frames["whatif"], "Before you rebuild, try a fix. The what-if simulator replays the recorded CPU "
-         "demand with new priorities. Lowering telemetry alone only cuts the inversion from eight "
-         "occurrences to two, because sensor reader also preempts the logger. Priority tweaks move the "
-         "problem. Inheritance fixes it.", None),
-        (frames["diff"], "So apply the real fix, capture again, and diff. Worst response time drops from "
-         "eight point one milliseconds to five hundred and sixteen microseconds. Deadline misses go "
-         "from twenty three to zero. Fix verified. And kevin check keeps it fixed in CI: it fails the "
-         "build if the bug comes back.", None),
-        (frames["eval"], "Does it work on a real system? On seventeen real QNX 8.0 captures, KEVIN found "
-         "all fourteen expected bugs, with zero false positives. The clean runs stay clean, including "
-         "unpinned four CPU runs.", None),
-        (irq_png, "It also measures interrupt latency through QNX 8.0's interrupt service threads, "
-         "streams a live target, and answers questions about a trace, always citing the events.",
-         (0, 560)),
-        (frames["end"], "KEVIN is open source, with a fifteen minute codelab you can follow on your own "
-         "Mac. Find the bug. Prove the fix.", None),
-    ]
-    print("narrating and encoding...")
-    segs = [segment(i, png, text, sc) for i, (png, text, sc) in enumerate(script)]
-    lst = WORK / "concat.txt"
-    lst.write_text("".join(f"file '{s}'\n" for s in segs))
+
+def llm_results() -> dict | None:
+    """Totals from the cached Gemini/Claude baseline run, if one exists."""
+    for path in (ROOT / "eval/results/llm_baseline.md", ROOT / "out/llm_baseline_gemini.md"):
+        if not path.exists():
+            continue
+        txt = path.read_text()
+        head = re.search(r"## LLM alone \(([^,]+),", txt)
+        llm = re.search(r"\*\*LLM \((\d+)/(\d+) run\)\*\*: precision ([\d.n/a]+), recall ([\d.n/a]+), "
+                        r"hallucinated claims (\d+)", txt)
+        if not (head and llm) or llm.group(1) == "0":
+            continue
+        tp = fp = fn = ktp = 0
+        # zoo-irq is left out: the LLM's bug list has no interrupt-latency kind (see the note in the file)
+        for m in re.finditer(r"^\| ([^|]+) \| (\d+)/(\d+)/(\d+) \| \d+ \| (\d+)/(\d+)/(\d+) \|", txt, re.M):
+            if "irq" in m.group(1):
+                continue
+            k_tp, _, _, l_tp, l_fp, l_fn = (int(m.group(i)) for i in range(2, 8))
+            ktp, tp, fp, fn = ktp + k_tp, tp + l_tp, fp + l_fp, fn + l_fn
+        model = head.group(1)
+        short = "Gemini" if "gemini" in model else "Claude" if "claude" in model else model
+        return {"model": model, "short": short, "tp": tp, "fp": fp, "expected": tp + fn, "kevin_tp": ktp,
+                "halluc": int(llm.group(5))}
+    return None
+
+
+# ---------------------------------------------------------------- report screenshots
+def shots(page) -> dict:
+    out = {}
+    specs = {"inv": ("traces/real/armctl-inversion", {"tl": "#tlwrap", "expl": "#detail .expl",
+                                                      "ev": "#detail .grid2", "fix": "#detail pre"}),
+             "dl": ("traces/real/armctl-msg-deadlock", {"title": "#detail h3", "ipc": "svg.ipcmap"}),
+             "irq": ("traces/real/zoo-irq", {"tl": "#tlwrap", "title": "#detail h3"})}
+    for name, (trace, sel) in specs.items():
+        rep = WORK / f"{name}.html"
+        sh(["kevin", "analyze", trace, *CFG, "--offline", "--html", str(rep)])
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.goto(rep.as_uri())
+        page.wait_for_timeout(800)
+        boxes = {}
+        for k, s in sel.items():
+            b = page.eval_on_selector(s, "e => {const r = e.getBoundingClientRect();"
+                                         " return [r.x + scrollX, r.y + scrollY, r.width, r.height]}")
+            boxes[k] = [round(v * 1.5) for v in b]
+        height = min(3400, page.evaluate("document.documentElement.scrollHeight"))
+        png = WORK / f"shot_{name}.png"
+        page.screenshot(path=str(png), clip={"x": 0, "y": 0, "width": 1280, "height": height}, full_page=True)
+        out[name] = {"src": png.name, "w": 1920, "h": round(height * 1.5), "boxes": boxes}
+    return out
+
+
+# ---------------------------------------------------------------- narration
+class Voice:
+    def __init__(self) -> None:
+        self.k = None
+        try:
+            from kokoro_onnx import Kokoro
+            self.k = Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
+            print(f"narration: Kokoro-82M, voice {VOICE}")
+        except Exception as exc:  # noqa: BLE001 - any problem -> macOS say
+            print(f"narration: macOS say (Kokoro unavailable: {exc})")
+
+    def __call__(self, text: str, path: Path) -> list[float]:
+        import numpy as np
+        if self.k is not None:
+            samples, sr = self.k.create(spoken(text), voice=VOICE, speed=SPEED, lang="en-us")
+            if sr != SR:
+                raise RuntimeError(f"unexpected sample rate {sr}")
+            return list(np.asarray(samples, dtype=np.float32))
+        aiff = path.with_suffix(".aiff")
+        subprocess.run(["say", "-v", "Samantha", "-o", str(aiff), spoken(text)], check=True)
+        wav = path.with_suffix(".tmp.wav")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(aiff), "-ar", str(SR), "-ac", "1",
+                        "-f", "f32le", str(wav)], check=True)
+        return list(np.frombuffer(wav.read_bytes(), dtype=np.float32))
+
+
+def write_wav(path: Path, samples) -> None:
+    import numpy as np
+    pcm = (np.clip(np.asarray(samples, dtype=np.float32), -1, 1) * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(pcm.tobytes())
+
+
+# ---------------------------------------------------------------- main
+def main() -> int:
+    from playwright.sync_api import sync_playwright
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    data = gather()
+    L = data["llm"]
+    res = [i for i, s in enumerate(SCRIPT) if s[0] == "results"][0]
+    cues = ["Does it work on real systems? We captured seventeen real traces on QNX 8.",
+            "KEVIN found all fourteen bugs, with zero false positives."]
+    if L:
+        cues += [f"We also gave {L['short']} the raw trace around each bug.",
+                 f"It found {L['tp']} of the {L['expected']} bugs, and raised {L['fp']} false alarms. "
+                 f"KEVIN found all {L['kevin_tp']}, with none.",
+                 "LLMs are great at explaining. KEVIN does the proving."]
+    SCRIPT[res] = ("results", 7, cues, 1.0)
+
+    voice = Voice()
+    print("narrating...")
+    audio, plan, total = [], [], 0.0
+    for si, (name, chap, lines, tail) in enumerate(SCRIPT):
+        buf, t, cs = [0.0] * int(LEAD * SR), LEAD, []
+        for ci, text in enumerate(lines):
+            s = voice(text, WORK / f"v{si:02d}_{ci}")
+            cs.append({"t": round(t, 3), "text": text})
+            buf += s + [0.0] * int(GAP * SR)
+            t += len(s) / SR + GAP
+        dur = t + tail
+        nframes = int(round(dur * FPS))
+        buf = (buf + [0.0] * (int(nframes / FPS * SR) - len(buf)))[: int(nframes / FPS * SR)]
+        audio += buf
+        plan.append((name, chap, cs, nframes, total))
+        total += nframes / FPS
+        print(f"  {name:9s} {nframes / FPS:5.1f} s")
+    write_wav(WORK / "narration.wav", audio)
+    print(f"total {total:.1f} s")
+
+    page_src = (Path(__file__).parent / "scenes.html").read_text()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", args=["--force-color-profile=srgb"])
+        page = browser.new_page(device_scale_factor=1.5)
+        data["shots"] = shots(page)
+        page.close()
+        scene_file = WORK / "scenes.html"
+        scene_file.write_text(page_src.replace("<body>", "<body><script>window.DATA=" + json.dumps(data)
+                                               + "</script>", 1))
+        page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
+        page.goto(scene_file.as_uri())
+        page.wait_for_timeout(500)
+        video = WORK / "video.mp4"
+        stills = bool(os.environ.get("KEVIN_STILLS"))
+        ff = None if stills else subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "image2pipe", "-framerate", str(FPS),
+                               "-c:v", "mjpeg", "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                               "-pix_fmt", "yuv420p", str(video)], stdin=subprocess.PIPE)
+        only = os.environ.get("KEVIN_ONLY")  # render one scene (others black) for quick checks
+        print("rendering frames...")
+        for name, chap, cs, nframes, start in plan:
+            page.evaluate("([n,c,d,ch,chs,g,tot]) => setup(n,c,d,ch,chs,g,tot)",
+                          [name, cs, nframes / FPS, chap, CHAPTERS, start, total])
+            page.wait_for_timeout(250)  # images decode
+            if os.environ.get("KEVIN_STILLS"):  # review mode: a few stills per scene, no video
+                for j, tt in enumerate([c["t"] + 1.8 for c in cs] + [nframes / FPS - .1]):
+                    page.evaluate(f"frame({min(tt, nframes / FPS - .1)})")
+                    page.screenshot(path=str(WORK / f"still_{name}_{j}.png"))
+                continue
+            for f in range(nframes):
+                if only and name != only:
+                    ff.stdin.write(BLACK)
+                    continue
+                page.evaluate(f"frame({f / FPS})")
+                ff.stdin.write(page.screenshot(type="jpeg", quality=92))
+            print(f"  {name} done")
+        if ff is not None:
+            ff.stdin.close()
+            ff.wait()
+        browser.close()
+    if os.environ.get("KEVIN_STILLS"):
+        print("stills written to out/video/work/still_*.png")
+        return 0
     final = OUT / "kevin-demo.mp4"
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-                    "-c", "copy", "-movflags", "+faststart", str(final)], check=True)
-    total = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
-                                  "csv=p=0", str(final)], capture_output=True, text=True).stdout)
-    print(f"wrote {final.relative_to(ROOT)}  ({total:.0f} s)")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(WORK / "narration.wav"),
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+                    str(final)], check=True)
+    (WORK / "plan.json").write_text(json.dumps([{"scene": p[0], "start": p[4], "frames": p[3]} for p in plan],
+                                               indent=1))
+    print(f"wrote {final.relative_to(ROOT)} ({total:.0f} s)")
+    return 0
+
+
+BLACK = b""  # set at startup: a black 1920x1080 JPEG for scenes skipped by KEVIN_ONLY
+
+
+def _black() -> bytes:
+    p = WORK / "black.jpg"
+    if not p.exists():
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=1920x1080",
+                        "-frames:v", "1", str(p)], check=True)
+    return p.read_bytes()
 
 
 if __name__ == "__main__":
+    WORK.mkdir(parents=True, exist_ok=True)
+    BLACK = _black()
     sys.exit(main())

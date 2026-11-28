@@ -1,0 +1,13 @@
+{
+  "key": "a28501868cde782c",
+  "scenario": "zoo-clean",
+  "answer": {
+    "bugs": [],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 80268,
+      "output_tokens": 6311
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

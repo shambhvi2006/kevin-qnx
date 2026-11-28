@@ -1,0 +1,30 @@
+{
+  "key": "b849f4461feb9511",
+  "scenario": "armctl-slow-ipc",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "slow_ipc",
+        "threads": [
+          "armctl/control_loop",
+          "motor_server/motor_server"
+        ],
+        "evidence": [
+          97563,
+          97564,
+          97567,
+          97605,
+          97607,
+          97608
+        ],
+        "explanation": "armctl/control_loop sends a message to motor_server at event #97563 (t=603807.738ms), which is received at #97567 (t=603807.749ms). Unlike normal transactions that complete in ~50-65 \u00b5s, motor_server delays replying until event #97605 (t=603810.286ms), causing an excessive reply delay of over 2.5 ms and blocking the high-priority control loop."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 54210,
+      "output_tokens": 7147
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

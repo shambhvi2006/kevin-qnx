@@ -1,0 +1,33 @@
+{
+  "key": "8661e3f58f817c8c",
+  "scenario": "zoo-jitter",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "missed_deadline",
+        "threads": [
+          "zoo_timing/rt_task",
+          "zoo_timing/hog"
+        ],
+        "evidence": [
+          13639,
+          13640,
+          13642,
+          13645,
+          13646,
+          13648,
+          13650,
+          13652,
+          13654
+        ],
+        "explanation": "zoo_timing/rt_task is a periodic real-time task with a 1 ms period (incrementing timeouts by 1,000,000 ns). Higher-priority thread zoo_timing/hog (prio 50) monopolizes CPU 0 for ~2.5 ms from t=509616.121ms to t=509618.662ms while zoo_timing/rt_task (prio 30) is ready, causing zoo_timing/rt_task to miss multiple consecutive deadlines as seen by its immediate catch-up loop of TimerTimeout calls."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 84058,
+      "output_tokens": 4554
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

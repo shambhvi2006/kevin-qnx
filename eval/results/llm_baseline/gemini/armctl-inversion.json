@@ -1,0 +1,34 @@
+{
+  "key": "5074eb36180a8dd9",
+  "scenario": "armctl-inversion",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "priority_inversion",
+        "threads": [
+          "armctl/control_loop",
+          "armctl/logger",
+          "armctl/sensor_reader",
+          "armctl/telemetry"
+        ],
+        "evidence": [
+          65866,
+          65884,
+          65885,
+          65886,
+          65903,
+          65980,
+          65981,
+          65982
+        ],
+        "explanation": "Low-priority thread armctl/logger (prio 10) acquires semaphore 0x5835102040. High-priority thread armctl/control_loop (prio 40) attempts to acquire the same semaphore and blocks in state THSEM. Because standard semaphores do not support priority inheritance, intermediate-priority threads armctl/sensor_reader (prio 30) and armctl/telemetry (prio 20) preempt and execute ahead of armctl/logger for over 6 ms, delaying armctl/control_loop from unblocking until armctl/logger finally releases the semaphore."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 80635,
+      "output_tokens": 1891
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

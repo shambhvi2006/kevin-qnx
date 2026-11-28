@@ -1,0 +1,442 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>KEVIN video scenes</title>
+<style>
+:root{--bg:#0b0e14;--panel:#121722;--line:#263042;--fg:#e8edf5;--mut:#8b97ab;--pur:#a78bfa;--grn:#34d399;
+--amb:#fbbf24;--red:#f87171;--blu:#60a5fa;--ipc:#a78bfa;--cyan:#22d3ee}
+*{box-sizing:border-box}html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:var(--bg);
+color:var(--fg);font-family:-apple-system,"SF Pro Display","Helvetica Neue",Arial,sans-serif}
+#stage{position:absolute;inset:0;overflow:hidden}
+.abs{position:absolute}.mono{font-family:Menlo,"SF Mono",monospace}
+.grid{position:absolute;inset:0;background-image:linear-gradient(#ffffff06 1px,transparent 1px),
+ linear-gradient(90deg,#ffffff06 1px,transparent 1px);background-size:48px 48px}
+.glow{position:absolute;border-radius:50%;filter:blur(90px);opacity:.35}
+#top{position:absolute;left:0;right:0;top:0;height:64px;display:flex;align-items:center;gap:8px;padding:0 40px;z-index:50}
+.chap{font-size:17px;color:var(--mut);padding:6px 14px;border-radius:999px;border:1px solid transparent;letter-spacing:.3px}
+.chap.on{color:#fff;border-color:#a78bfa88;background:#a78bfa22}.chap.done{color:#c4b5fd}
+#brand{font-weight:800;letter-spacing:3px;color:var(--pur);margin-right:18px;font-size:20px}
+#prog{position:absolute;left:0;top:62px;height:3px;background:linear-gradient(90deg,#7c3aed,#22d3ee);z-index:50}
+#cap{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);max-width:1500px;text-align:center;
+ font-size:27px;line-height:1.32;padding:10px 24px;border-radius:14px;background:#000000c8;z-index:60;
+ border:1px solid #ffffff14}
+.panel{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden;
+ box-shadow:0 20px 60px #0009}
+.term .bar{height:42px;background:#1a2130;display:flex;align-items:center;padding-left:16px;gap:9px;
+ border-bottom:1px solid var(--line)}
+.dot{width:13px;height:13px;border-radius:50%}.term .tt{color:var(--mut);font-size:16px;margin-left:12px}
+.term pre{margin:0;padding:20px 24px;white-space:pre-wrap;word-break:break-word;color:#d7deea}
+.cmd{color:#86efac}.hi{color:#fca5a5;font-weight:700}.ok{color:#4ade80;font-weight:700}.wa{color:#fcd34d;font-weight:700}
+.caret{display:inline-block;width:.6em;background:#86efac;color:transparent}
+.shot img{position:absolute;left:0;top:0;transform-origin:0 0}
+.hbox{position:absolute;border:4px solid var(--amb);border-radius:10px;box-shadow:0 0 0 9999px #00000055,0 0 30px #fbbf24aa}
+.label{font-size:22px;color:var(--mut)}
+.big{font-weight:800;letter-spacing:-.5px}
+.chip{position:absolute;padding:10px 18px;border-radius:12px;font-size:24px;font-weight:600;white-space:nowrap;
+ border:2px solid #ffffff22;background:#1b2333}
+.node{position:absolute;border-radius:16px;border:2px solid var(--line);background:#161d2b;padding:14px 18px;
+ text-align:center;font-size:21px;line-height:1.25}
+.node b{display:block;font-size:24px;color:#fff;margin-bottom:4px}
+.node.on{border-color:#a78bfa;box-shadow:0 0 30px #a78bfa66;background:#1f1937}
+.stamp{position:absolute;font-weight:900;border:6px solid;border-radius:16px;padding:8px 24px;letter-spacing:3px}
+svg text{font-family:-apple-system,Helvetica,Arial,sans-serif}
+</style></head>
+<body><div id="stage"></div>
+<script>
+// ---------------------------------------------------------------- helpers
+const $=(tag,css,parent,html)=>{const e=document.createElement(tag);if(css){e.style.cssText=css;if(/(^|;)\s*(left|top|right|bottom|inset)\s*:/.test(css)&&!/position\s*:/.test(css))e.style.position='absolute'}if(html!=null)e.innerHTML=html;(parent||document.getElementById('stage')).appendChild(e);return e};
+const S=(tag,attrs,parent)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e};
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const lerp=(a,b,u)=>a+(b-a)*u;
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const eout=x=>1-Math.pow(1-x,3);
+const back=x=>{const c1=1.70158,c3=c1+1;return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2)};
+const P=(t,a,d=.6)=>clamp((t-a)/d);            // linear 0..1 progress from time a over d seconds
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function pop(e,t,a,d=.45,dy=24){const u=P(t,a,d);e.style.opacity=u;e.style.transform=`translateY(${(1-eout(u))*dy}px) scale(${lerp(.92,1,back(u))})`}
+function fade(e,t,a,d=.4){e.style.opacity=P(t,a,d)}
+function num(t,a,d,from,to){return Math.round(lerp(from,to,eout(P(t,a,d))))}
+function bg(hue1='#7c3aed',hue2='#0891b2'){$('div','',null).className='grid';
+  const g1=$('div',`left:-200px;top:-150px;width:700px;height:700px;background:${hue1}`);g1.className='glow';
+  const g2=$('div',`right:-200px;bottom:-250px;width:800px;height:800px;background:${hue2}`);g2.className='glow';return [g1,g2]}
+
+// Terminal: types each command, then streams its output.
+function Terminal(o){
+  const p=$('div',`left:${o.x}px;top:${o.y}px;width:${o.w}px;height:${o.h}px`);p.className='panel term';
+  const bar=$('div','',p);bar.className='bar';
+  for(const c of['#ff5f56','#ffbd2e','#27c93f'])$('span',`background:${c}`,bar).className='dot';
+  $('span','',bar,esc(o.title||'zsh')).className='tt';
+  const vp=$('div',`position:absolute;left:0;right:0;top:42px;bottom:0;overflow:hidden`,p);
+  const pre=$('pre',`font-size:${o.font||20}px;line-height:1.42;position:absolute;left:0;right:0;top:0`,vp);pre.className='mono';
+  let last='';
+  const mark=s=>{let x=esc(s);for(const [w,c] of (o.marks||[]))x=x.split(esc(w)).join(`<span class="${c}">${esc(w)}</span>`);return x};
+  return {el:p,update(t){
+    let html='';let typing=false;
+    for(const b of o.blocks){
+      if(t<b.at)break;
+      const n=Math.floor((t-b.at)*(b.cps||55));
+      const cmd=b.cmd.slice(0,n);typing=n<b.cmd.length;
+      html+=`<span class="cmd">$ ${esc(cmd)}</span>`+(typing?'<span class="caret">_</span>':'')+'\n';
+      if(typing)break;
+      const tOut=b.at+b.cmd.length/(b.cps||55)+.25;
+      const lines=b.out.split('\n');const k=Math.floor(Math.max(0,t-tOut)*(b.lps||30));
+      html+=lines.slice(0,k).map(mark).join('\n')+(k>0?'\n':'');
+    }
+    if(html!==last){pre.innerHTML=html;last=html}
+    const over=pre.offsetHeight-(o.h-42);pre.style.transform=`translateY(${-Math.max(0,over)}px)`;
+  }}
+}
+
+// Shot: a tall report screenshot in a window; glides between key views and draws a highlight box.
+function Shot(o){
+  const p=$('div',`left:${o.x}px;top:${o.y}px;width:${o.w}px;height:${o.h}px;background:#fff`);p.className='panel shot';
+  const img=$('img','',p);img.src=o.src;
+  const box=$('div','opacity:0',p);box.className='hbox';
+  const tag=$('div','position:absolute;left:24px;top:20px;padding:8px 16px;border-radius:10px;background:#111827e8;color:#fff;font-size:22px;font-weight:600;opacity:0',p);
+  const base=o.w/o.iw;
+  const view=k=>{const z=k.zoom||1,s=base*z;let x=0,y=k.y||0;
+    if(k.box&&z>1){x=clamp(k.box[0]+k.box[2]/2-o.w/(2*s),0,o.iw-o.w/s)}
+    if(k.center&&k.box){y=k.box[1]+k.box[3]/2-o.h/(2*s)}
+    return {s,x,y:clamp(y,0,Math.max(0,o.ih-o.h/s))}};
+  return {el:p,update(t){
+    const ks=o.keys;let i=0;while(i+1<ks.length&&ks[i+1].t<=t)i++;
+    const cur=view(ks[i]),prev=i>0?view(ks[i-1]):cur;
+    const u=ease(clamp((t-ks[i].t)/(ks[i].dur||.9)));
+    const s=lerp(prev.s,cur.s,u),x=lerp(prev.x,cur.x,u),y=lerp(prev.y,cur.y,u);
+    img.style.width=o.iw+'px';img.style.transform=`translate(${-x*s}px,${-y*s}px) scale(${s})`;
+    const k=ks[i];
+    if(k.box){const b=k.box,pad=10;box.style.left=(b[0]-x)*s-pad+'px';box.style.top=(b[1]-y)*s-pad+'px';
+      box.style.width=b[2]*s+2*pad+'px';box.style.height=b[3]*s+2*pad+'px';
+      box.style.opacity=clamp((t-k.t-(k.dur||.9)+.1)/.3)}else box.style.opacity=0;
+    if(k.tag){tag.textContent=k.tag;tag.style.opacity=clamp((t-k.t-.5)/.3)}else tag.style.opacity=0;
+  }}
+}
+
+// ---------------------------------------------------------------- scenes
+const D=window.DATA;
+const SCENES={};
+
+// 0. Hook: the robot arm misses its deadline; the trace is huge.
+SCENES.hook=(C,dur)=>{
+  bg('#7c3aed','#b91c1c');
+  const svg=S('svg',{width:900,height:760,viewBox:'0 0 900 760'});$('div','left:70px;top:150px',null).appendChild(svg);
+  S('rect',{x:300,y:640,width:300,height:50,rx:12,fill:'#1f2937',stroke:'#374151','stroke-width':3},svg);
+  const arm1=S('g',{},svg),arm2=S('g',{},arm1),grip=S('g',{},arm2);
+  S('rect',{x:-22,y:-260,width:44,height:280,rx:22,fill:'#6d28d9'},arm1);S('circle',{cx:0,cy:0,r:34,fill:'#a78bfa'},arm1);
+  S('rect',{x:-18,y:-230,width:36,height:240,rx:18,fill:'#0891b2'},arm2);S('circle',{cx:0,cy:0,r:26,fill:'#67e8f9'},arm2);
+  S('rect',{x:-36,y:-20,width:72,height:20,rx:6,fill:'#e5e7eb'},grip);S('rect',{x:-36,y:-60,width:12,height:44,rx:5,fill:'#e5e7eb'},grip);
+  S('rect',{x:24,y:-60,width:12,height:44,rx:5,fill:'#e5e7eb'},grip);
+  const ttl=$('div','left:1000px;top:170px;font-size:64px;width:840px;opacity:0',null,'<span class="big">control_loop</span><br><span style="color:#8b97ab;font-size:40px">priority 40 · every <b style="color:#fff">1 ms</b></span>');
+  const tick=$('div','left:1000px;top:360px;font-size:54px;opacity:0',null);tick.className='mono';
+  const miss=$('div','left:1000px;top:450px;font-size:72px;color:#f87171;opacity:0',null,'<span class="big">MISSED DEADLINE</span><div style="font-size:40px;color:#fecaca">took 8.1 ms instead of 1 ms</div>');
+  const flash=$('div','inset:0;background:#ef4444;opacity:0;z-index:5',null);
+  const stream=$('div','left:0;right:0;top:64px;bottom:0;opacity:0;font-size:15px;line-height:1.3;color:#60a5fa99;overflow:hidden;padding:10px 30px;z-index:6;background:#0b0e14ee',null);stream.className='mono';
+  const cnt=$('div','left:50%;top:40%;transform:translate(-50%,-50%);text-align:center;z-index:7;opacity:0',null);
+  const where=$('div','left:50%;top:66%;transform:translateX(-50%);font-size:76px;z-index:7;opacity:0;white-space:nowrap',null,'<span class="big">Where do you even start?</span>');
+  const raw=D.raw;
+  return t=>{
+    pop(ttl,t,.2);
+    const late=t>=C[1]&&t<C[1]+1.6;
+    const ph=t*2*Math.PI*.55;
+    const a1=late?-8+Math.sin(t*40)*1.5:Math.sin(ph)*26-8, a2=late?40:Math.sin(ph+1.2)*38+30;
+    arm1.setAttribute('transform',`translate(450,640) rotate(${a1})`);arm2.setAttribute('transform',`translate(0,-250) rotate(${a2})`);
+    grip.setAttribute('transform',`translate(0,-225) rotate(${-a2*.5})`);
+    fade(tick,t,.6);const ms=(late?8.141:0.9+0.08*Math.sin(t*9)).toFixed(2);
+    tick.innerHTML=`response: <span style="color:${late?'#f87171':'#4ade80'}">${ms} ms</span> ${late?'✗':'✓'}`;
+    miss.style.opacity=t>=C[1]?clamp((t-C[1])/.2):0;miss.style.transform=`scale(${t>=C[1]?lerp(1.25,1,eout(P(t,C[1],.35))):1})`;
+    flash.style.opacity=t>=C[1]?.45*(1-P(t,C[1],.5)):0;
+    const sOn=P(t,C[2]-.2,.5);stream.style.opacity=sOn;
+    if(sOn>0){const off=Math.max(0,Math.floor((t-C[2])*90));const n=52;let h='';for(let i=0;i<n;i++)h+=esc(raw[(off+i)%raw.length].slice(0,190))+'\n';stream.innerHTML=h}
+    cnt.style.opacity=P(t,C[2]+.2,.4);
+    cnt.innerHTML=`<div class="big" style="font-size:150px">${num(t,C[2]+.2,2.6,0,107976).toLocaleString('en-US')}</div><div style="font-size:44px;color:#c7d2fe">kernel events · 149 threads · 3 seconds</div>`;
+    pop(where,t,C[3],.5);
+  }};
+
+// 1. Logo
+SCENES.logo=(C,dur)=>{
+  bg();
+  const k=$('div','left:50%;top:300px;transform:translateX(-50%);display:flex;gap:6px',null);
+  const letters=[...'KEVIN'].map(ch=>$('span','font-size:220px;font-weight:900;color:#a78bfa;display:inline-block;letter-spacing:6px',k,ch));
+  const sub=$('div','left:0;right:0;top:560px;text-align:center;font-size:42px;color:#c7d2fe;opacity:0',null,'<b style="color:#fff">K</b>ernel <b style="color:#fff">EV</b>ent <b style="color:#fff">IN</b>terpreter · for QNX 8.0');
+  const l1=$('div','left:0;right:0;top:680px;text-align:center;font-size:44px;opacity:0',null,'System Profiler shows you <b>everything</b>.');
+  const l2=$('div','left:0;right:0;top:750px;text-align:center;font-size:52px;opacity:0;color:#fff',null,'KEVIN tells you <b style="color:#fbbf24">what\'s wrong</b>.');
+  return t=>{letters.forEach((e,i)=>{const u=P(t,.05+i*.08,.45);e.style.opacity=u;e.style.transform=`translateY(${(1-back(u))*-120}px) rotate(${(1-u)*-20}deg)`});
+    pop(sub,t,.7);pop(l1,t,C[1]);pop(l2,t,C[2]);}};
+
+// 2. Pipeline
+SCENES.pipeline=(C,dur)=>{
+  bg('#4c1d95','#0e7490');
+  const tgt=$('div','left:60px;top:120px;width:1800px;height:330px;border:2px dashed #a78bfa66;border-radius:24px',null);
+  $('div','left:30px;top:-20px;background:#0b0e14;padding:0 12px;font-size:24px;color:#c4b5fd',tgt,'QNX 8.0 target (QEMU / board)');
+  const host=$('div','left:60px;top:520px;width:1800px;height:400px;border:2px dashed #22d3ee66;border-radius:24px',null);
+  $('div','left:30px;top:-20px;background:#0b0e14;padding:0 12px;font-size:24px;color:#67e8f9',host,'Your laptop (pure Python, works offline)');
+  const N=(x,y,w,title,sub)=>{const e=$('div',`left:${x}px;top:${y}px;width:${w}px;opacity:0`,null,`<b>${title}</b><span style="color:#8b97ab">${sub}</span>`);e.className='node';return e};
+  const n=[N(110,200,300,'armctl + procnto','threads, mutexes,<br>messages, IRQs'),N(520,200,300,'tracelogger','kernel events<br>→ trace.kev'),
+    N(930,200,340,'kevin-export','C, QNX libtraceparser<br>→ JSON lines'),N(1380,200,400,'107,976 events','{"ev":"THSEM","prio":40,…}'),
+    N(110,620,300,'timeline','state of every thread<br>over time'),N(470,620,300,'wait-for graph','who is blocked<br>on whom'),
+    N(830,620,300,'detectors','deterministic:<br>they decide'),N(1190,620,300,'LLM + validator','only explains;<br>claims checked'),
+    N(1550,620,260,'report','terminal · HTML<br>JSON · CI')];
+  const svg=S('svg',{width:1920,height:1080,style:'position:absolute;left:0;top:0;pointer-events:none'});document.getElementById('stage').appendChild(svg);
+  const links=[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8]];
+  const cen=i=>{const e=n[i];return [e.offsetLeft+e.offsetWidth/2,e.offsetTop+e.offsetHeight/2,e.offsetWidth/2,e.offsetHeight/2]};
+  const paths=links.map(([a,b])=>{const A=cen(a),B=cen(b);let d;
+    if(a===3){d=`M${A[0]},${A[1]+A[3]} C${A[0]},${A[1]+230} ${B[0]},${B[1]-230} ${B[0]},${B[1]-B[3]}`}
+    else d=`M${A[0]+A[2]},${A[1]} L${B[0]-B[2]},${B[1]}`;
+    const p=S('path',{d,fill:'none',stroke:'#a78bfa','stroke-width':4,'stroke-linecap':'round',opacity:.85},svg);
+    const L=p.getTotalLength();p.style.strokeDasharray=L;p.style.strokeDashoffset=L;return {p,L}});
+  const dots=paths.map(()=>[0,1,2].map(()=>S('circle',{r:7,fill:'#22d3ee',opacity:0},svg)));
+  const lab=$('div','left:1060px;top:440px;font-size:22px;color:#67e8f9;opacity:0',null,'scp / ssh  ·  or live stream');
+  const when=[[0,.1],[1,.6],[2,C[1]],[3,C[1]+1.2],[4,C[2]],[5,C[2]+1.4],[6,C[3]],[7,C[3]+1.6],[8,C[3]+3]];
+  return t=>{
+    when.forEach(([i,a])=>{pop(n[i],t,a);n[i].classList.toggle('on',t>a+.2&&t<a+2.2)});
+    paths.forEach((q,j)=>{const a=when[j+1][1]-.5;const u=ease(P(t,a,.5));q.p.style.strokeDashoffset=q.L*(1-u);
+      dots[j].forEach((c,k)=>{if(u<1){c.setAttribute('opacity',0);return}const f=((t*.55+k/3)%1);const pt=q.p.getPointAtLength(f*q.L);
+        c.setAttribute('cx',pt.x);c.setAttribute('cy',pt.y);c.setAttribute('opacity',.9)})});
+    fade(lab,t,C[1]+1.2);
+  }};
+
+// Inversion explainer (right panel): lanes over time.
+function InversionAnim(o,C){
+  const p=$('div',`left:${o.x}px;top:${o.y}px;width:${o.w}px;height:${o.h}px`);p.className='panel';
+  $('div','left:28px;top:20px;font-size:26px;font-weight:700',p,'What the trace shows');
+  const W=o.w-60,X0=200,Y0=110,LH=150,TW=W-X0+30;
+  const svg=S('svg',{width:o.w,height:o.h,style:'position:absolute;left:0;top:0'});p.appendChild(svg);
+  const lanes=[['control_loop',40],['telemetry',20],['logger',10]];
+  lanes.forEach(([nm,pr],i)=>{const y=Y0+i*LH;S('line',{x1:X0,y1:y+50,x2:o.w-30,y2:y+50,stroke:'#263042','stroke-width':2},svg);
+    const tx=S('text',{x:24,y:y+46,fill:'#e8edf5','font-size':25,'font-weight':700},svg);tx.textContent=nm;
+    const t2=S('text',{x:24,y:y+76,fill:'#8b97ab','font-size':20},svg);t2.textContent='priority '+pr});
+  const xs=f=>X0+f*TW;
+  const seg=(lane,c)=>S('rect',{x:0,y:Y0+lane*LH+30,width:0,height:40,rx:6,fill:c},svg);
+  const L1=seg(2,'#34d399'),L2=seg(2,'#fbbf24'),T1=seg(1,'#34d399'),C1=seg(0,'#34d399'),C2=seg(0,'#f87171');
+  const lock=S('g',{opacity:0},svg);S('rect',{x:-16,y:-6,width:32,height:26,rx:5,fill:'#fbbf24'},lock);
+  S('path',{d:'M-9,-6 v-8 a9,9 0 0 1 18,0 v8',fill:'none',stroke:'#fbbf24','stroke-width':5},lock);
+  const lockT=S('text',{x:24,y:12,fill:'#fde68a','font-size':20,'font-weight':600},lock);lockT.textContent='takes semaphore';
+  const dl=S('g',{opacity:0},svg);S('line',{x1:0,y1:Y0+10,x2:0,y2:Y0+LH*3-40,stroke:'#f87171','stroke-width':3,'stroke-dasharray':'8 7'},dl);
+  const dlt=S('text',{x:8,y:Y0+6,fill:'#fca5a5','font-size':20,'font-weight':700},dl);dlt.textContent='deadline (1 ms)';
+  const brk=S('text',{x:0,y:Y0+102,fill:'#fca5a5','font-size':26,'font-weight':800,opacity:0},svg);brk.textContent='blocked 6.1 ms';
+  const pre=S('text',{x:0,y:0,fill:'#86efac','font-size':21,'font-weight':600,opacity:0},svg);pre.textContent='preempts logger';
+  const rdy=S('text',{x:0,y:0,fill:'#fde68a','font-size':21,'font-weight':600,opacity:0},svg);rdy.textContent='READY, never runs';
+  const note=$('div',`left:28px;right:28px;bottom:26px;padding:16px 20px;border-radius:14px;background:#f8717122;border:2px solid #f87171;font-size:24px;opacity:0`,p,
+   '<b>Semaphores have no owner</b> → QNX cannot boost <b>logger</b> → <b>telemetry</b> keeps the CPU');
+  const key=$('div','left:28px;top:560px;font-size:19px;color:#8b97ab',p,'<span style="color:#34d399">■</span> running &nbsp;<span style="color:#fbbf24">■</span> ready &nbsp;<span style="color:#f87171">■</span> blocked');
+  const grow=(r,lane,a,b,t0,t1,t)=>{const u=clamp((t-t0)/Math.max(.01,t1-t0));r.setAttribute('x',xs(a));r.setAttribute('width',Math.max(0,(xs(b)-xs(a))*u))};
+  return {el:p,update(t){
+    const a=C[0],b=C[1],c=C[2],d=C[3];
+    grow(L1,2,.02,.22,a,a+1,t);lock.setAttribute('transform',`translate(${xs(.12)},${Y0+2*LH+5})`);lock.setAttribute('opacity',P(t,a+.6,.3));
+    grow(T1,1,.22,.96,b,b+(c-b)+(d-c)*.9,t);grow(L2,2,.22,.96,b,b+(c-b)+(d-c)*.9,t);
+    pre.setAttribute('x',xs(.24));pre.setAttribute('y',Y0+LH+22);pre.setAttribute('opacity',P(t,b+.3,.3));
+    rdy.setAttribute('x',xs(.26));rdy.setAttribute('y',Y0+2*LH+102);rdy.setAttribute('opacity',P(t,b+.9,.3));
+    grow(C1,0,.30,.33,c,c+.3,t);grow(C2,0,.33,.96,c+.3,d+.2,t);
+    dl.setAttribute('transform',`translate(${xs(.43)},0)`);dl.setAttribute('opacity',P(t,c+.4,.3));
+    brk.setAttribute('x',xs(.52));brk.setAttribute('opacity',P(t,d-.6,.4));
+    note.style.opacity=P(t,o.noteAt,.4);note.style.transform=`translateY(${(1-eout(P(t,o.noteAt,.4)))*20}px)`;
+  }};
+}
+
+// 3. Find: kevin analyze + inversion animation.
+SCENES.find=(C,dur)=>{
+  bg();
+  const term=Terminal({x:40,y:96,w:1010,h:840,title:'kevin analyze',font:17,marks:[['HIGH','hi'],['Priority inversion','hi'],['Missed deadline','hi'],['MEDIUM','wa']],
+    blocks:[{cmd:'kevin analyze traces/real/armctl-inversion -c kevin.example.yaml',out:D.analyze,at:.2,cps:70,lps:26}]});
+  const anim=InversionAnim({x:1080,y:96,w:800,h:840,noteAt:C[6]},C.slice(2));
+  return t=>{term.update(t);anim.update(t)}};
+
+// 4. Explain: report scroll + validator animation.
+SCENES.explain=(C,dur)=>{
+  bg();
+  const R=D.shots.inv,b=R.boxes;
+  const shot=Shot({x:40,y:96,w:1100,h:840,src:R.src,iw:R.w,ih:R.h,keys:[
+    {t:0,y:0},{t:.3,y:0,box:b.tl,tag:'timeline: blocked · ready · running'},
+    {t:C[1],box:b.expl,zoom:1.25,center:1,tag:'every sentence cites [#events]'},
+    {t:C[2]+.2,box:b.ev,zoom:1.1,center:1,tag:'the evidence events'},
+    {t:C[3],box:b.fix,zoom:1.2,center:1,tag:'fix: C code'}]});
+  const p=$('div','left:1170px;top:96px;width:710px;height:840px');p.className='panel';
+  $('div','left:28px;top:20px;font-size:26px;font-weight:700',p,'Detectors decide. The LLM only explains.');
+  const ev=$('div','left:28px;top:84px;right:28px;font-size:20px;color:#8b97ab;opacity:0',p,'finding evidence');
+  const chips=['#65884','#65885','#65981','#65870','#65903'].map((s,i)=>{const e=$('span',`left:${28+i*130}px;top:118px;font-size:21px;padding:6px 10px;border-radius:8px;background:#1e293b;border:1px solid #475569;opacity:0`,p,s);e.className='abs mono';return e});
+  const bub=$('div','left:28px;right:28px;top:200px;padding:18px 20px;border-radius:16px;background:#1e1b4b;border:2px solid #6d28d9;font-size:23px;line-height:1.5;opacity:0',p,
+   '<div style="font-size:18px;color:#c4b5fd;margin-bottom:6px">LLM draft</div>control_loop was blocked on a semaphore held by logger <span id="c1" class="mono">[#65884]</span>, which telemetry preempted <span id="c2" class="mono">[#65903]</span>, while <span id="c4" class="mono">armctl/motor_server</span> waited <span id="c3" class="mono">[#99999]</span>.');
+  const val=$('div','left:28px;right:28px;top:430px;font-size:23px;line-height:1.7;opacity:0',p);
+  const fb=$('div','left:28px;right:28px;top:600px;padding:16px 20px;border-radius:14px;background:#14532d55;border:2px solid #22c55e;font-size:22px;opacity:0',p,
+   '<b style="color:#86efac">Rejected → template used instead.</b><br><span style="color:#cbd5e1">Works offline, with no API key. Nothing unproven reaches you.</span>');
+  const code=$('pre','left:28px;right:28px;top:600px;margin:0;padding:18px;border-radius:14px;background:#0f172a;border:1px solid #334155;font-size:20px;line-height:1.45;opacity:0;color:#cbd5e1',p,
+   'pthread_mutexattr_setprotocol(&amp;a,\n    <span class="ok">PTHREAD_PRIO_INHERIT</span>);\npthread_mutex_init(&amp;log_lock, &amp;a);');
+  code.className='abs mono';
+  return t=>{shot.update(t);
+    fade(ev,t,C[1]);chips.forEach((c,i)=>pop(c,t,C[1]+.15+i*.12,.35,10));
+    pop(bub,t,C[2]);
+    const v=[['[#65884]','in evidence','#4ade80','✓'],['[#65903]','in evidence','#4ade80','✓'],['armctl/motor_server','thread not in the finding','#f87171','✗'],['[#99999]','not in evidence','#f87171','✗']];
+    const k=v.filter((_,i)=>t>C[2]+1.4+i*.55).length;
+    val.style.opacity=k?1:0;val.innerHTML='<div style="font-size:18px;color:#8b97ab">validator</div>'+v.slice(0,k).map(([a,b2,c,m])=>`<span style="color:${c};font-weight:800">${m}</span> <span class="mono">${a}</span> <span style="color:#94a3b8">${b2}</span>`).join('<br>');
+    const bad='color:#f87171;text-decoration:line-through;font-weight:700';const c3=document.getElementById('c3'),c4=document.getElementById('c4');if(c4)c4.style.cssText=k>=3?bad:'';if(c3)c3.style.cssText=k>=4?bad:'';
+    fb.style.opacity=t<C[3]-.3?P(t,C[2]+4,.4):1-P(t,C[3]-.3,.3);
+    pop(code,t,C[3]+.3);
+  }};
+
+// 5. Microkernel message-passing deadlock.
+SCENES.msg=(C,dur)=>{
+  bg('#7f1d1d','#4c1d95');
+  const R=D.shots.dl,b=R.boxes;
+  const shot=Shot({x:40,y:96,w:1000,h:840,src:R.src,iw:R.w,ih:R.h,keys:[{t:0,y:0,box:b.title,tag:'Message-passing deadlock: observed'},
+    {t:C[4]-.4,box:b.ipc,zoom:1.1,center:1,tag:'IPC map: the cycle in red'}]});
+  const p=$('div','left:1070px;top:96px;width:810px;height:840px');p.className='panel';
+  $('div','left:28px;top:20px;font-size:26px;font-weight:700',p,'QNX message passing is synchronous');
+  const svg=S('svg',{width:810,height:860,style:'position:absolute;left:0;top:0'});p.appendChild(svg);
+  const A=[220,330],B=[590,330],Cc=[405,690];
+  const node=(c,name,col)=>{const g=S('g',{},svg);const ci=S('circle',{cx:c[0],cy:c[1],r:92,fill:'#161d2b',stroke:col,'stroke-width':4},g);
+    const tx=S('text',{x:c[0],y:c[1]+8,'text-anchor':'middle',fill:'#fff','font-size':25,'font-weight':700},g);tx.textContent=name;return ci};
+  const nA=node(A,'motor_server','#60a5fa'),nB=node(B,'safety_monitor','#60a5fa');
+  const ctl=S('g',{opacity:0},svg);const nC=S('circle',{cx:Cc[0],cy:Cc[1],r:78,fill:'#161d2b',stroke:'#fbbf24','stroke-width':4},ctl);
+  const ct=S('text',{x:Cc[0],y:Cc[1]+8,'text-anchor':'middle',fill:'#fff','font-size':23,'font-weight':700},ctl);ct.textContent='control_loop';
+  const st=(c,dy)=>{const e=S('text',{x:c[0],y:c[1]+dy,'text-anchor':'middle','font-size':22,'font-weight':800,fill:'#fbbf24'},svg);return e};
+  const sA=st(A,-120),sB=st(B,-120),sC=st(Cc,120);
+  const arc=(p1,p2,bend)=>{const mx=(p1[0]+p2[0])/2,my=(p1[1]+p2[1])/2+bend;return `M${p1[0]},${p1[1]} Q${mx},${my} ${p2[0]},${p2[1]}`};
+  const e1=S('path',{d:arc([A[0]+92,A[1]-30],[B[0]-92,B[1]-30],-90),fill:'none',stroke:'#475569','stroke-width':5},svg);
+  const e2=S('path',{d:arc([B[0]-92,B[1]+30],[A[0]+92,A[1]+30],90),fill:'none',stroke:'#475569','stroke-width':5},svg);
+  const e3=S('path',{d:`M${Cc[0]-40},${Cc[1]-70} L${A[0]+30},${A[1]+88}`,fill:'none',stroke:'#475569','stroke-width':4,opacity:0},svg);
+  [e1,e2].forEach(e=>{const L=e.getTotalLength();e.style.strokeDasharray=L;e.style.strokeDashoffset=L;e._L=L});
+  const env=S('g',{opacity:0},svg);S('rect',{x:-24,y:-16,width:48,height:32,rx:5,fill:'#e0e7ff'},env);S('path',{d:'M-24,-16 L0,4 L24,-16',fill:'none',stroke:'#6366f1','stroke-width':3},env);
+  const clock=$('div','left:28px;right:28px;bottom:26px;text-align:center;font-size:30px;opacity:0',p);
+  const expl=$('div','left:28px;right:28px;top:470px;text-align:center;font-size:23px;color:#cbd5e1;opacity:0',p);
+  const along=(e,u)=>{const pt=e.getPointAtLength(clamp(u)*e._L);env.setAttribute('transform',`translate(${pt.x},${pt.y})`)};
+  return t=>{shot.update(t);
+    // cue1: a normal send/receive/reply between the two
+    let sa='',sb='';
+    if(t>=C[1]&&t<C[2]){const u=(t-C[1])/(C[2]-C[1]);
+      e1.style.strokeDashoffset=e1._L*(1-ease(clamp(u*3)));
+      env.setAttribute('opacity',1);
+      if(u<.35){along(e1,u/.35);sa='SEND-blocked'}else if(u<.7){along(e1,1);sa='REPLY-blocked';sb='handling…'}else{along(e2,(u-.7)/.3);sa=u>.95?'':'REPLY-blocked';sb='MsgReply'}
+      expl.innerHTML='client <b>blocks</b> until the server receives… and again until it <b>replies</b>';expl.style.opacity=1}
+    else if(t>=C[2]){expl.style.opacity=0;
+      const u=P(t,C[2],2.2),u2=P(t,C[2]+2.4,1.8);
+      e1.style.strokeDashoffset=0;e2.style.strokeDashoffset=e2._L*(1-ease(clamp(u2*1.2)));
+      if(u<1){env.setAttribute('opacity',1);along(e1,u);sa='REPLY-blocked';sb='handling…'}
+      else if(u2<1){env.setAttribute('opacity',1);along(e2,u2);sa='REPLY-blocked';sb='SEND-blocked'}
+      else{env.setAttribute('opacity',0);sa='REPLY-blocked';sb='SEND-blocked'}}
+    else{env.setAttribute('opacity',0)}
+    sA.textContent=sa;sB.textContent=sb;
+    const dead=t>=C[3];const pulse=dead?.6+.4*Math.sin(t*6):0;
+    [e1,e2].forEach(e=>{e.setAttribute('stroke',dead?'#ef4444':'#60a5fa');e.setAttribute('stroke-width',dead?7+2*pulse:5)});
+    [nA,nB].forEach(n=>n.setAttribute('stroke',dead?'#ef4444':'#60a5fa'));
+    ctl.setAttribute('opacity',P(t,C[3]+.8,.4));e3.setAttribute('opacity',P(t,C[3]+.8,.4));e3.setAttribute('stroke',dead?'#fbbf24':'#475569');
+    sC.textContent=t>C[3]+1?'stalled too':'';
+    clock.style.opacity=P(t,C[3],.3);clock.innerHTML=`<b style="color:#f87171">stuck ${num(t,C[3],3,0,1980)} ms</b> <span style="color:#94a3b8">…until the trace ended</span>`;
+  }};
+
+// 6. What-if: priority ladder.
+SCENES.whatif=(C,dur)=>{
+  bg('#0e7490','#4c1d95');
+  const term=Terminal({x:40,y:96,w:1060,h:840,title:'kevin whatif (simulation, approximate)',font:16.5,marks:[['SIMULATION, APPROXIMATE','wa'],['(occurrences 8 -> 2)','hi'],['unchanged replay reproduces','ok']],
+    blocks:[{cmd:'kevin whatif traces/real/armctl-inversion --set telemetry.prio=8',out:D.whatif,at:C[1]-.2,cps:70,lps:24}]});
+  const p=$('div','left:1130px;top:96px;width:750px;height:840px');p.className='panel';
+  $('div','left:28px;top:20px;font-size:26px;font-weight:700',p,'Try a priority change first');
+  const Y=pr=>760-pr*13.2;
+  for(const pr of[0,10,20,30,40,50]){$('div',`left:28px;top:${Y(pr)-12}px;font-size:18px;color:#64748b;width:60px;text-align:right`,p,pr);$('div',`left:100px;right:30px;top:${Y(pr)}px;height:1px;background:#1f2937`,p)}
+  const chip=(nm,pr,col)=>{const e=$('div',`left:130px;top:${Y(pr)-24}px;border-color:${col};color:${col}`,p,nm);e.className='chip';return e};
+  const cl=chip('control_loop · 40','40','#f87171'),sr=chip('sensor_reader · 30',30,'#e8edf5'),tl=chip('telemetry · 20',20,'#34d399'),lg=chip('logger · 10',10,'#fbbf24');
+  const arrow=$('div','left:140px;top:0;font-size:22px;color:#f87171;font-weight:800;opacity:0',p,'↓ still preempts logger');
+  const bars=$('div','left:460px;top:330px;width:270px;opacity:0',p);
+  const rule=$('div','left:28px;right:28px;bottom:24px;padding:14px 18px;border-radius:14px;border:2px solid #a78bfa;background:#a78bfa22;font-size:24px;opacity:0',p,'Priority tweaks <b>move</b> the problem.<br><b style="color:#86efac">Inheritance fixes it.</b>');
+  return t=>{term.update(t);
+    [cl,sr,tl,lg].forEach((c,i)=>pop(c,t,.2+i*.15,.4,12));
+    const u=ease(P(t,C[1]+1.8,1.2));tl.style.top=lerp(Y(20),Y(8),u)-24+'px';tl.style.left=lerp(130,300,u)+'px';tl.textContent=u>.5?'telemetry · 8':'telemetry · 20';
+    const v=P(t,C[2],.5);bars.style.opacity=v;
+    const n=lerp(8,2,eout(P(t,C[2]+.4,1)));
+    bars.innerHTML=`<div style="font-size:20px;color:#94a3b8">inversions in the replay</div><div style="display:flex;align-items:flex-end;gap:20px;height:200px;margin-top:10px">`+
+      `<div style="width:90px;height:${8*22}px;background:#475569;border-radius:8px 8px 0 0;text-align:center;font-weight:800;font-size:26px">8</div>`+
+      `<div style="width:90px;height:${n*22}px;background:#f87171;border-radius:8px 8px 0 0;text-align:center;font-weight:800;font-size:26px">${Math.round(n)}</div></div>`+
+      `<div style="display:flex;gap:20px;font-size:18px;color:#94a3b8"><span style="width:90px;text-align:center">before</span><span style="width:90px;text-align:center">telemetry=8</span></div>`;
+    arrow.style.top=Y(30)+34+'px';arrow.style.opacity=P(t,C[2]+1.6,.4);
+    const g=t>C[2]+1.6?.5+.5*Math.sin(t*6):0;sr.style.boxShadow=`0 0 ${30*g}px #f87171`;sr.style.borderColor=g?'#f87171':'#ffffff22';
+    pop(rule,t,C[3]);
+  }};
+
+// 7. Proof: diff + CI.
+SCENES.proof=(C,dur)=>{
+  bg('#065f46','#4c1d95');
+  const term=Terminal({x:40,y:96,w:1060,h:840,title:'kevin diff + kevin check',font:18,marks:[['FIX VERIFIED','ok'],['8141 -> 516','ok'],['23 -> 0','ok'],['PASS','ok']],
+    blocks:[{cmd:'kevin diff traces/real/armctl-inversion traces/real/armctl-fixed',out:D.diff,at:.2,cps:75,lps:22},
+      {cmd:'kevin check traces/real/armctl-fixed --fail-on high; echo $?',out:D.check_ok,at:C[3]+.6,cps:80,lps:10},
+      {cmd:'kevin check traces/real/armctl-inversion --fail-on high >/dev/null; echo $?',out:String(D.rc_bad),at:C[3]+2.6,cps:80,lps:10}]});
+  const p=$('div','left:1130px;top:96px;width:750px;height:840px');p.className='panel';
+  $('div','left:28px;top:20px;font-size:26px;font-weight:700',p,'Real trace, before → after the fix');
+  $('div','left:28px;top:70px;font-size:21px;color:#94a3b8',p,'control_loop worst response time');
+  const H=360,base=600,scale=H/8141;
+  const bar=(x,col,lab)=>{const e=$('div',`left:${x}px;width:150px;bottom:${860-base}px;height:0;background:${col};border-radius:10px 10px 0 0`,p);
+    const v=$('div',`left:${x}px;width:150px;text-align:center;font-size:30px;font-weight:800`,p);$('div',`left:${x}px;width:150px;top:${base+10}px;text-align:center;color:#94a3b8;font-size:20px`,p,lab);return [e,v]};
+  const [b1,v1]=bar(150,'#f87171','before'),[b2,v2]=bar(420,'#34d399','after');
+  const dl=$('div',`left:110px;width:540px;top:${base-1000*scale}px;border-top:3px dashed #fbbf24;opacity:0`,p);
+  $('div','left:0;top:6px;color:#fde68a;font-size:18px',dl,'deadline 1 ms');
+  const miss=$('div','left:28px;right:28px;top:625px;font-size:30px;text-align:center;opacity:0',p);
+  const stamp=$('div','left:50%;top:330px;color:#4ade80;border-color:#4ade80;font-size:56px;opacity:0;background:#052e16cc',p,'FIX VERIFIED');stamp.className='stamp';
+  const ci=$('div','left:28px;right:28px;top:700px;display:flex;gap:16px;opacity:0',p,
+   '<div style="flex:1;padding:14px;border-radius:12px;background:#14532d66;border:2px solid #22c55e;font-size:21px"><b style="color:#86efac">✓ CI passes</b><br><span class="mono" style="font-size:17px">fixed trace → exit 0</span></div>'+
+   '<div style="flex:1;padding:14px;border-radius:12px;background:#7f1d1d66;border:2px solid #ef4444;font-size:21px"><b style="color:#fca5a5">✗ CI fails</b><br><span class="mono" style="font-size:17px">bug back → exit 1</span></div>');
+  return t=>{term.update(t);
+    const u1=eout(P(t,.6,.8));b1.style.height=8141*scale*u1+'px';v1.style.top=base-8141*scale*u1-44+'px';v1.textContent=Math.round(8141*u1)+' µs';
+    fade(dl,t,.9);
+    const w=num(t,C[1],1.4,8141,516);b2.style.height=w*scale*(t>=C[1]?1:0)+'px';v2.style.top=base-w*scale-44+'px';v2.textContent=t>=C[1]?w+' µs':'';
+    fade(miss,t,C[2]);miss.innerHTML=`deadline misses <b style="color:#f87171">23</b> → <b style="color:#4ade80;font-size:40px">${num(t,C[2]+.3,1.2,23,0)}</b>`;
+    const s=P(t,C[3],.35);stamp.style.opacity=s;stamp.style.transform=`translateX(-50%) rotate(-8deg) scale(${lerp(2,1,eout(s))})`;
+    pop(ci,t,C[3]+1.2);
+  }};
+
+// 8. Results: eval table + LLM-alone comparison.
+SCENES.results=(C,dur)=>{
+  bg('#4c1d95','#065f46');
+  $('div','left:80px;top:100px;font-size:52px',null,'<span class="big">17 real QNX 8.0 captures</span>');
+  const rows=D.eval;const tb=$('div','left:80px;top:190px;width:900px',null);
+  const els=rows.map((r,i)=>{const e=$('div',`position:relative;display:flex;justify-content:space-between;padding:11px 18px;font-size:27px;border-bottom:1px solid #1f2937;opacity:0`,tb,
+    `<span>${r[0]}</span><span><b style="color:#4ade80">${r[1]} found</b> <span style="color:#64748b">· 0 false positives</span></span>`);return e});
+  const tot=$('div','left:80px;top:770px;width:900px;padding:18px;border-radius:16px;border:2px solid #22c55e;background:#14532d55;font-size:36px;opacity:0',null);
+  const L=D.llm;const box=$('div','left:1060px;top:190px;width:800px;opacity:0',null);
+  return t=>{
+    els.forEach((e,i)=>pop(e,t,.4+i*.18,.35,10));
+    pop(tot,t,C[1]);tot.innerHTML=`All <b>${num(t,C[1],1,0,14)}/14</b> expected bugs found · <b>0</b> false positives`;
+    if(!L){return}
+    pop(box,t,C[2]);
+    const k=(a,v)=>t>a?v:'…';
+    box.innerHTML=`<div style="font-size:30px;font-weight:800;margin-bottom:16px">General LLM vs KEVIN, same traces</div>`+
+     `<div style="font-size:20px;color:#94a3b8;margin-bottom:20px">${esc(L.model)} gets the raw trace window around each bug (best case for it); interrupt latency not scored: not in its bug list</div>`+
+     `<div style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:0;font-size:26px">`+
+     `<div></div><div style="padding:10px;color:#c4b5fd;font-weight:800">${esc(L.short)}</div><div style="padding:10px;color:#4ade80;font-weight:800">KEVIN</div>`+
+     [['bugs found',`${L.tp}/${L.expected}`,`${L.kevin_tp}/${L.expected}`,C[3]],['false alarms',L.fp,0,C[3]+1.5],['works offline','no','yes',C[3]+3]]
+      .map(([a,b2,c,at])=>`<div style="padding:14px 10px;border-top:1px solid #1f2937">${a}</div><div style="padding:14px 10px;border-top:1px solid #1f2937;font-weight:800">${k(at,b2)}</div><div style="padding:14px 10px;border-top:1px solid #1f2937;font-weight:800;color:#4ade80">${k(at,c)}</div>`).join('')+
+     `</div><div style="margin-top:28px;font-size:34px;opacity:${P(t,C[4]||C[3]+2,.4)}"><b>LLMs explain. KEVIN proves.</b></div>`;
+  }};
+
+// 9. More: interrupts, live, ask.
+SCENES.more=(C,dur)=>{
+  bg();
+  const R=D.shots.irq,b=R.boxes;
+  const shot=Shot({x:40,y:96,w:1100,h:840,src:R.src,iw:R.w,ih:R.h,keys:[{t:0,y:0,box:b.tl,tag:'interrupt 79 → its handler thread, 2.1 ms late'},{t:C[0]+2.4,box:b.title,zoom:1.15,center:1,tag:'QNX 8.0 interrupt service threads'}]});
+  const live=Terminal({x:1170,y:96,w:710,h:410,title:'kevin live (real QNX target)',font:17,marks:[['HIGH','hi'],['Priority inversion','hi']],
+    blocks:[{cmd:'target/vm/qnx.sh live -c kevin.example.yaml',out:D.live,at:C[1]-.3,cps:60,lps:6}]});
+  const ask=Terminal({x:1170,y:540,w:710,h:416,title:'kevin ask',font:17,marks:[['[#65884]','ok'],['[#65885]','ok']],
+    blocks:[{cmd:'kevin ask armctl-inversion "why was control_loop late?"',out:D.ask,at:C[2]-.3,cps:60,lps:14}]});
+  return t=>{shot.update(t);live.update(t);ask.update(t)}};
+
+// 10. Outro
+SCENES.outro=(C,dur)=>{
+  bg();
+  const k=$('div','left:0;right:0;top:220px;text-align:center;font-size:170px;font-weight:900;color:#a78bfa;letter-spacing:6px;opacity:0',null,'KEVIN');
+  const u=$('div','left:0;right:0;top:460px;text-align:center;font-size:46px;opacity:0',null,`<span class="mono">${esc(D.repo)}</span>`);
+  const items=['open source · MIT','15-minute codelab','works offline','built for QNX 8.0'].map((s,i)=>$('div',`left:${330+i*330}px;top:580px;width:300px;text-align:center;font-size:28px;padding:14px;border-radius:14px;border:1px solid #334155;background:#111827;opacity:0`,null,s));
+  const tag=$('div','left:0;right:0;top:730px;text-align:center;font-size:56px;opacity:0',null,'<b>Find the bug.</b> <b style="color:#4ade80">Prove the fix.</b>');
+  return t=>{pop(k,t,.1);pop(u,t,.6);items.forEach((e,i)=>pop(e,t,1+i*.15));pop(tag,t,C[C.length-1])}};
+
+// ---------------------------------------------------------------- driver
+let UPDATE=null;
+window.setup=(name,cues,dur,chapter,chapters,globalStart,globalTotal)=>{
+  const st=document.getElementById('stage');st.innerHTML='';
+  const top=$('div','',st);top.id='top';$('span','',top,'KEVIN').id='brand';
+  chapters.forEach((c,i)=>{const e=$('span','',top,c);e.className='chap'+(i===chapter?' on':i<chapter?' done':'')});
+  window._prog=$('div','',st);window._prog.id='prog';window._g=[globalStart,globalTotal];
+  window._cap=$('div','',st);window._cap.id='cap';
+  UPDATE=SCENES[name](cues.map(c=>c.t),dur);window._cues=cues;
+};
+window.frame=t=>{
+  UPDATE(t);
+  const cs=window._cues;let i=-1;for(let k=0;k<cs.length;k++)if(t>=cs[k].t-.05)i=k;
+  const c=window._cap;if(i<0||!cs[i].text){c.style.opacity=0}else{c.textContent=cs[i].text;c.style.opacity=Math.min(1,(t-cs[i].t+.05)/.15)}
+  window._prog.style.width=(1920*(window._g[0]+t)/window._g[1])+'px';
+};
+</script></body></html>

@@ -1,0 +1,28 @@
+{
+  "key": "14195efbbba8a6e3",
+  "scenario": "zoo-starve",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "starvation",
+        "threads": [
+          "zoo_timing/bg_worker",
+          "zoo_timing/busy_loop"
+        ],
+        "evidence": [
+          7065,
+          7067,
+          7155,
+          7156
+        ],
+        "explanation": "zoo_timing/bg_worker becomes READY at event #7065 (t=515936.075ms) upon timer expiration, but is starved from executing on CPU 0 for ~150ms by the higher-priority thread zoo_timing/busy_loop (prio 20, #7067). bg_worker remains in the READY state without running until busy_loop yields via nanosleep at #7155 (t=516086.145ms), finally being scheduled at #7156 (t=516086.147ms)."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 80995,
+      "output_tokens": 3891
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

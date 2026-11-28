@@ -59,7 +59,7 @@ KEVIN learns which thread serves which IRQ and flags the one a CPU-heavy worker 
 | `kevin demo`: every report from one command, with an index page | ✅ |
 | Offline template explanations + evidence validator, C fix snippets | ✅ |
 | LLM explanations (Claude or Gemini, validator-gated, cached, template fallback) | ✅ run live with Gemini (`gemini-3.8-flash`, free tier) on the real captures: every explanation passed the validator; Claude path tested offline |
-| LLM-alone vs KEVIN benchmark (`eval/llm_baseline.py`) | ✅ harness; LLM column needs one run with `ANTHROPIC_API_KEY` |
+| LLM-alone vs KEVIN benchmark (`eval/llm_baseline.py`) | ✅ run on the 17 real captures with gemini-3.8-flash: **LLM 8/13 found, 3 false alarms; KEVIN 13/13, 0** ([results](eval/results/llm_baseline.md)) |
 | `kevin live` (ssh / stdin / replay, rolling detectors, live page), `kevin ask`, IRQ latency, per-CPU view | ✅ live run against QNX 8.0 on QEMU (`target/vm/qnx.sh live`): reports the inversion as it happens; IRQ latency found on a real capture |
 | `kevin whatif` priority simulator (Tier 3, approximate, terminal + HTML) | ✅ unchanged replay reproduces all 17 sample traces |
 | Eval harness (`eval/run_eval.py`) | ✅ **17 real QNX 8.0 captures: 14/14 found, 0 false positives**, plus 17 synthetic |

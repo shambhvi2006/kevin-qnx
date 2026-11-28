@@ -1,7 +1,7 @@
 # Devpost submission draft: KEVIN
 
-> Paste each section into the matching Devpost field. Replace every `TODO` (the video link, the LLM
-> numbers if you run `eval/llm_baseline.py`, the AI-assistance wording). Every number below is from this repo's real QNX 8.0
+> Paste each section into the matching Devpost field. Replace every `TODO` (the video link and the
+> AI-assistance wording). Every number below is from this repo's real QNX 8.0
 > captures (`traces/real/`) and can be regenerated with `python eval/run_eval.py traces/real`.
 
 ## Project name
@@ -62,9 +62,9 @@ a C fix snippet. Then:
 * `kevin live` streams a running target's kernel events and reports the bug while it happens.
 * `kevin ask "why was control_loop late?"` answers questions, citing only events it was shown.
 
-**Detectors decide, the LLM only explains.** Every finding comes from deterministic code. Claude
-(optional) rewrites the explanation, and a validator rejects any text that cites an event or a
-thread not in the finding's evidence, falling back to the built-in template. Everything works
+**Detectors decide, the LLM only explains.** Every finding comes from deterministic code. Claude or
+Gemini (optional) rewrites the explanation, and a validator rejects any text that cites an event
+or a thread not in the finding's evidence, falling back to the built-in template. Everything works
 offline without an API key.
 
 ## How we built it
@@ -139,6 +139,10 @@ The first real trace corrected KEVIN in more than a dozen places. A few:
   small, and we wrote every scenario.
 * **The fix is proven, not claimed**: 8,141 µs → 516 µs and 23 → 0 deadline misses, from two real
   captures.
+* **A general LLM is not enough.** Given the raw trace window around each bug (the best case for it),
+  gemini-3.8-flash found 8 of 13 bugs and raised 3 false alarms on the same 17 real captures; KEVIN
+  found 13/13 with none. (Interrupt latency isn't scored: it's not in the LLM's bug list.) The LLM is
+  good at explaining, so that's the only job KEVIN gives it.
 * **It degrades honestly.** Dropping events at random from the labelled synthetic traces keeps
   precision at 0.96 at 1% loss and 0.84 at 5%: impossible state sequences become "unknown", never
   guesses.
@@ -162,12 +166,11 @@ The first real trace corrected KEVIN in more than a dozen places. A few:
 * `kev2json`: the exporter as a standalone open-source tool.
 * More detectors: sporadic-server budget overruns, adaptive-partitioning starvation, IPC priority
   floating across chains of servers.
-* TODO (optional, after one paid run): the "LLM alone vs KEVIN" table from `eval/llm_baseline.py`.
 
 ## Built with
 
 `qnx-8.0`, `c`, `libtraceparser`, `tracelogger`, `qnx-software-center`, `mkqnximage`, `qemu`,
-`python`, `claude` (optional explanations, Claude Opus 5.5), `docker` (colima), `github-actions`
+`python`, `gemini` / `claude` (optional explanations: Gemini 3.8 Flash or Claude Opus 5.5), `kokoro` (video narration), `docker` (colima), `github-actions`
 
 ## AI assistance (if the rules ask)
 

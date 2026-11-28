@@ -1,0 +1,36 @@
+{
+  "key": "ae70f64464dbe21c",
+  "scenario": "zoo-slow-ipc",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "slow_ipc",
+        "threads": [
+          "zoo_timing/client",
+          "zoo_timing/server"
+        ],
+        "evidence": [
+          12558,
+          12561,
+          12562,
+          12563,
+          12926,
+          12929,
+          12930,
+          12931,
+          13179,
+          13182,
+          13247,
+          13248
+        ],
+        "explanation": "zoo_timing/server normally replies to zoo_timing/client in ~50-70 us, but on three occasions (events #12561->#12562, #12929->#12930, and #13182->#13247) it takes over 5 ms to execute MsgReply, blocking the client thread for an abnormally long duration."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 79177,
+      "output_tokens": 15615
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

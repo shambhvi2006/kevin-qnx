@@ -1,0 +1,30 @@
+{
+  "key": "b7eac1c1782a356e",
+  "scenario": "zoo-inversion-smp",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "slow_ipc",
+        "threads": [
+          "io-sock/iousb_poll_tq",
+          "io-usb-otg/usbdi_resmgr"
+        ],
+        "evidence": [
+          890,
+          891,
+          894,
+          1142,
+          1143,
+          1144
+        ],
+        "explanation": "io-sock/iousb_poll_tq sends a synchronous message via MsgSendv to io-usb-otg/usbdi_resmgr at event #890 (t=15410571.228ms). The server receives the message at #894 but executes extensive kernel calls and thread synchronization before finally replying at event #1142 (t=15410573.257ms), blocking the client for over 2.029ms."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 84716,
+      "output_tokens": 5304
+    },
+    "model": "gemini-3.8-flash"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "key": "f03aa75370da1957",
+  "scenario": "armctl-jitter",
+  "answer": {
+    "bugs": [
+      {
+        "kind": "starvation",
+        "threads": [
+          "armctl/sensor_reader",
+          "armctl/diag_burst"
+        ],
+        "evidence": [
+          65107,
+          65110,
+          65112,
+          65114
+        ],
+        "explanation": "armctl/sensor_reader becomes READY at event #65107 (t=614334.210ms) but remains starved in the READY state for over 3ms, unable to execute until event #65114 (t=614337.239ms) because the higher-priority thread armctl/diag_burst (priority 50) monopolizes CPU 0."
+      }
+    ],
+    "stop_reason": "STOP",
+    "usage": {
+      "input_tokens": 80260,
+      "output_tokens": 12352
+    },
+    "model": "gemini-3.8-flash"
+  }
+}
