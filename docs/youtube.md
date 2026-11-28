@@ -25,10 +25,10 @@ Built for the QNX Global Hackathon 2026.
 
 0:00 The problem
 0:20 How it works
-0:38 Finding a priority inversion
-1:02 The report and validated explanations
-1:19 A QNX message-passing deadlock
-1:38 What-if simulation
-1:55 Proving the fix
-2:13 Results vs a general LLM
-2:33 Interrupt latency, live mode, kevin ask
+0:39 Finding a priority inversion
+1:03 The report and validated explanations
+1:20 A QNX message-passing deadlock
+1:39 What-if simulation
+1:54 Proving the fix
+2:14 Results vs a general LLM
+2:36 Interrupt latency, live mode, kevin ask

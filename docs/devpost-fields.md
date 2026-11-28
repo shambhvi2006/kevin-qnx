@@ -63,9 +63,9 @@ QNX products and technologies used:
 
 **Where to look in the demo video:**
 - **0:20**: the pipeline: `tracelogger`, then `kevin-export` with `libtraceparser`, then the host.
-- **0:38**: a priority inversion found in a real QNX 8.0 trace.
-- **1:19**: the QNX message-passing deadlock.
-- **1:55**: `kevin diff` proving the fix.
+- **0:39**: a priority inversion found in a real QNX 8.0 trace.
+- **1:20**: the QNX message-passing deadlock.
+- **1:54**: `kevin diff` proving the fix.
 
 ## Link to your codelab (Best Codelab / Tutorial)
 
