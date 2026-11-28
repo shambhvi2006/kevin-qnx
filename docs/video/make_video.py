@@ -39,7 +39,7 @@ TEMPO = float(os.environ.get("KEVIN_TEMPO", "1.0"))  # speed up recorded takes s
 REPO = "github.com/shambhvi2006/kevin-qnx"
 CFG = ["-c", "kevin.example.yaml"]
 CHAPTERS = ["Problem", "Pipeline", "Find", "Explain", "Microkernel", "What-if", "Proof", "Results", "More"]
-GAP = 0.32    # silence between narrated sentences
+GAP = float(os.environ.get("KEVIN_GAP", "0.32"))    # silence between narrated sentences
 LEAD = 0.35   # silence before the first sentence of a scene
 
 # scene, chapter index, narration (one caption per sentence group), extra seconds after the last cue
@@ -283,16 +283,16 @@ def load_recording(path: Path, lines: list[str]) -> list[list[float]]:
                 if hi[0] == lo[0]:
                     return lo[1]
                 return round(lo[1] + (hi[1] - lo[1]) * (i - lo[0]) / (hi[0] - lo[0]))
-            starts = [heard[0][1]] + [heard[to_heard(f)][1] for f in firsts[1:]]
-            end = heard[min(len(heard) - 1, to_heard(len(script) - 1))][2]
-            bounds = starts + [end]
+            total = len(x) / SR
+            lasts = [to_heard(f) - 1 for f in firsts[1:]] + [min(len(heard) - 1, to_heard(len(script) - 1))]
             out = []
             for i in range(len(lines)):
-                a_ = max(0.0, bounds[i] - pad)
-                b_ = bounds[i + 1] - (0.02 if i + 1 < len(lines) else -pad)
-                if i + 1 < len(lines):  # end at the previous word's end, not the next word's start
-                    j = to_heard(firsts[i + 1]) - 1
-                    b_ = heard[max(0, j)][2] + pad
+                first_w = 0 if i == 0 else lasts[i - 1] + 1
+                a_ = max(0.0, heard[min(first_w, len(heard) - 1)][1] - pad)
+                j = max(0, lasts[i])
+                # speech-to-text word ends run early: let the last word ring out until the next word starts
+                nxt = heard[j + 1][1] - 0.03 if j + 1 < len(heard) else total
+                b_ = min(nxt, heard[j][2] + TAIL)
                 out.append(_squeeze(x[int(a_ * SR): int(b_ * SR)]))
             return out
         print(f"  {path.name}: speech-to-text did not match the script, cutting at pauses")
@@ -321,6 +321,7 @@ def load_recording(path: Path, lines: list[str]) -> list[list[float]]:
 
 
 _WHISPER = None
+TAIL = float(os.environ.get("KEVIN_TAIL", "0.4"))  # seconds kept after a sentence's last word
 MAX_PAUSE = float(os.environ.get("KEVIN_MAX_PAUSE", "0.22"))  # longest pause kept inside a sentence
 
 
@@ -333,13 +334,18 @@ def _squeeze(seg) -> list[float]:
         return list(seg)
     rms = np.sqrt(np.mean(seg[: n * win].reshape(-1, win) ** 2, axis=1))
     quiet = rms < max(np.percentile(rms, 10) * 3, rms.max() * 0.03)
+    faint = rms > max(np.percentile(rms, 10) * 1.5, rms.max() * 0.006)  # includes a word's soft ending
+    n = min(n, int(np.flatnonzero(faint)[-1]) + 1 + 6 if faint.any() else n)  # 0.12 s after the last sound
     keep, run, limit = [], 0, int(MAX_PAUSE / 0.02)
+    protect = n - int(TAIL / 0.02)  # never trim inside the last word's tail
     for i in range(n):
         run = run + 1 if quiet[i] else 0
-        if run <= limit:
+        if run <= limit or i >= protect:
             keep.append(seg[i * win:(i + 1) * win])
-    keep.append(seg[n * win:])
-    return list(np.concatenate(keep))
+    out = np.concatenate(keep).astype(np.float32)
+    fade = min(len(out), int(0.04 * SR))
+    out[len(out) - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
+    return list(out)
 
 
 def write_wav(path: Path, samples) -> None:

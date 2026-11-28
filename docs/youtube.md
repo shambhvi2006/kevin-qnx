@@ -30,5 +30,5 @@ Built for the QNX Global Hackathon 2026.
 1:20 A QNX message-passing deadlock
 1:39 What-if simulation
 1:54 Proving the fix
-2:14 Results vs a general LLM
-2:36 Interrupt latency, live mode, kevin ask
+2:15 Results vs a general LLM
+2:37 Interrupt latency, live mode, kevin ask
