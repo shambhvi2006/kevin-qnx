@@ -16,7 +16,7 @@ finds priority inversions, IPC deadlocks and missed deadlines, and proves your f
 ## Links
 
 * Code: https://github.com/shambhvi2006/kevin-qnx
-* Demo video: TODO YouTube URL
+* Demo video: https://youtu.be/nnwuFfyfNLc
 * Codelab (bonus prize field): https://github.com/shambhvi2006/kevin-qnx/blob/main/docs/codelab.md
 * Category: Developer Tooling & Host Tools (also: Best use of QNX-specific Technologies, Best Codelab)
 
@@ -148,7 +148,7 @@ The first real trace corrected KEVIN in more than a dozen places. A few:
   guesses.
 * **A codelab a stranger can follow**: build, capture, analyse, try a fix, prove it, gate CI, all
   with outputs from real runs. A test runs every command in it.
-* 162 tests, all offline; 1 M events analysed in about 3 s on a laptop.
+* 167 tests, all offline; 1 M events analysed in about 3 s on a laptop.
 
 ## What we learned
 

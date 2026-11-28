@@ -2,6 +2,8 @@
 
 > **System Profiler shows you everything. KEVIN tells you what's wrong.**
 
+**▶ [Watch the 3-minute demo](https://youtu.be/nnwuFfyfNLc)** · [Codelab: find and fix a priority inversion in 15 minutes](docs/codelab.md)
+
 KEVIN reads QNX 8.0 kernel event traces (`tracelogger` → `.kev`) and automatically finds the
 real-time bugs that are hardest to reproduce: **priority inversions, lock deadlocks, QNX
 message-passing deadlocks, missed deadlines / jitter, starvation, slow IPC and interrupt latency**. Each finding
