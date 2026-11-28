@@ -236,13 +236,67 @@ class Voice:
         return list(np.frombuffer(wav.read_bytes(), dtype=np.float32))
 
 
-def load_recording(path: Path, n: int) -> list[list[float]]:
-    """A narrator's own take of one scene, split into its n sentences at the n-1 longest pauses."""
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.lower().replace("'", ""))
+
+
+def load_recording(path: Path, lines: list[str]) -> list[list[float]]:
+    """A narrator's own take of one scene, cut into its sentences.
+
+    A local speech-to-text model (faster-whisper) gives word timings; the script's words are aligned to
+    them, so each sentence starts where its first word is spoken and anything said after the last line
+    is dropped. Without the model, the take is cut at its len(lines)-1 longest pauses.
+    """
     import numpy as np
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-af",
-                          f"highpass=f=70,loudnorm=I=-16:TP=-1.5,atempo={TEMPO}",
-                          "-ar", str(SR), "-ac", "1", "-f", "f32le", "-"], capture_output=True, check=True).stdout
-    x = np.frombuffer(raw, dtype=np.float32)
+    filt = f"highpass=f=70,loudnorm=I=-16:TP=-1.5,atempo={TEMPO}"
+
+    def decode(rate: int):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-af", filt, "-ar", str(rate), "-ac", "1",
+                              "-f", "f32le", "-"], capture_output=True, check=True).stdout
+        return np.frombuffer(raw, dtype=np.float32)
+
+    x = decode(SR)
+    pad = 0.08
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        WhisperModel = None
+    if WhisperModel is not None:
+        global _WHISPER
+        if _WHISPER is None:
+            _WHISPER = WhisperModel("base.en", device="cpu", compute_type="int8",
+                                    download_root=str(ROOT / "out" / "tts" / "whisper"))
+        segs, _ = _WHISPER.transcribe(decode(16000), word_timestamps=True)
+        heard = [(w.word, w.start, w.end) for sg in segs for w in sg.words]
+        hw = [(_words(w) or [""])[0] for w, _, _ in heard]
+        script, firsts = [], []
+        for ln in lines:
+            firsts.append(len(script))
+            script += _words(ln)
+        import difflib
+        anchors = [(m.a + k, m.b + k) for m in difflib.SequenceMatcher(None, script, hw, autojunk=False)
+                   .get_matching_blocks() for k in range(m.size)]
+        if len(anchors) >= max(3, len(script) // 3):
+            def to_heard(i: int) -> int:
+                lo = max((a for a in anchors if a[0] <= i), default=(0, 0))
+                hi = min((a for a in anchors if a[0] >= i), default=(len(script) - 1, len(hw) - 1))
+                if hi[0] == lo[0]:
+                    return lo[1]
+                return round(lo[1] + (hi[1] - lo[1]) * (i - lo[0]) / (hi[0] - lo[0]))
+            starts = [heard[0][1]] + [heard[to_heard(f)][1] for f in firsts[1:]]
+            end = heard[min(len(heard) - 1, to_heard(len(script) - 1))][2]
+            bounds = starts + [end]
+            out = []
+            for i in range(len(lines)):
+                a_ = max(0.0, bounds[i] - pad)
+                b_ = bounds[i + 1] - (0.02 if i + 1 < len(lines) else -pad)
+                if i + 1 < len(lines):  # end at the previous word's end, not the next word's start
+                    j = to_heard(firsts[i + 1]) - 1
+                    b_ = heard[max(0, j)][2] + pad
+                out.append(_squeeze(x[int(a_ * SR): int(b_ * SR)]))
+            return out
+        print(f"  {path.name}: speech-to-text did not match the script, cutting at pauses")
+    n = len(lines)
     win = int(0.02 * SR)
     rms = np.sqrt(np.mean(x[: len(x) // win * win].reshape(-1, win) ** 2, axis=1))
     loud = rms > max(np.percentile(rms, 15) * 3, rms.max() * 0.04)
@@ -260,12 +314,32 @@ def load_recording(path: Path, n: int) -> list[list[float]]:
     cuts = sorted(sorted(runs, reverse=True)[: n - 1], key=lambda r: r[1])
     if len(cuts) < n - 1:
         raise RuntimeError(f"{path.name}: found {len(cuts) + 1} sentences, expected {n}: pause between them")
-    pad = int(0.06 * SR)
+    p = int(pad * SR)
     bounds = [first] + [c for r in cuts for c in (r[1], r[2])] + [last]
-    out = []
-    for a, b in zip(bounds[0::2], bounds[1::2], strict=True):
-        out.append(list(x[max(0, a * win - pad): min(len(x), b * win + pad)]))
-    return out
+    return [list(x[max(0, a * win - p): min(len(x), b * win + p)])
+            for a, b in zip(bounds[0::2], bounds[1::2], strict=True)]
+
+
+_WHISPER = None
+MAX_PAUSE = float(os.environ.get("KEVIN_MAX_PAUSE", "0.22"))  # longest pause kept inside a sentence
+
+
+def _squeeze(seg) -> list[float]:
+    """Shorten pauses inside a sentence to MAX_PAUSE seconds (breaths, hesitations)."""
+    import numpy as np
+    win = int(0.02 * SR)
+    n = len(seg) // win
+    if n < 3:
+        return list(seg)
+    rms = np.sqrt(np.mean(seg[: n * win].reshape(-1, win) ** 2, axis=1))
+    quiet = rms < max(np.percentile(rms, 10) * 3, rms.max() * 0.03)
+    keep, run, limit = [], 0, int(MAX_PAUSE / 0.02)
+    for i in range(n):
+        run = run + 1 if quiet[i] else 0
+        if run <= limit:
+            keep.append(seg[i * win:(i + 1) * win])
+    keep.append(seg[n * win:])
+    return list(np.concatenate(keep))
 
 
 def write_wav(path: Path, samples) -> None:
@@ -315,7 +389,7 @@ def main() -> int:
     audio, plan, total = [], [], 0.0
     for si, (name, chap, lines, tail) in enumerate(SCRIPT):
         buf, t, cs = [0.0] * int(LEAD * SR), LEAD, []
-        parts = load_recording(takes[name], len(lines)) if RECORDINGS else None
+        parts = load_recording(takes[name], lines) if RECORDINGS else None
         for ci, text in enumerate(lines):
             s = parts[ci] if parts else voice(text, WORK / f"v{si:02d}_{ci}")
             cs.append({"t": round(t, 3), "text": text})
