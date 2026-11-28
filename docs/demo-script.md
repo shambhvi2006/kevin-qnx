@@ -4,6 +4,12 @@ Everything below runs offline. `kevin demo` builds the synthetic story; the same
 real QNX 8.0 are in `traces/real/` (use them on screen: `kevin analyze traces/real/armctl-inversion ...`). Each line says what to show
 and what to say.
 
+## Generated version
+
+`python docs/video/make_video.py` builds a narrated 2:40 version of this script from real outputs
+(real QNX 8.0 traces, real reports, macOS `say` narration) into `out/video/kevin-demo.mp4`. Needs Chrome
+and ffmpeg. Record your own voice over it, or use it as is.
+
 ## Before recording
 
 ```bash

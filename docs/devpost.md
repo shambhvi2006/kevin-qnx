@@ -1,7 +1,7 @@
 # Devpost submission draft: KEVIN
 
-> Paste each section into the matching Devpost field. Replace every `TODO` (links, video, the LLM
-> numbers if you run `eval/llm_baseline.py`). Every number below is from this repo's real QNX 8.0
+> Paste each section into the matching Devpost field. Replace every `TODO` (the video link, the LLM
+> numbers if you run `eval/llm_baseline.py`, the AI-assistance wording). Every number below is from this repo's real QNX 8.0
 > captures (`traces/real/`) and can be regenerated with `python eval/run_eval.py traces/real`.
 
 ## Project name
@@ -15,9 +15,9 @@ finds priority inversions, IPC deadlocks and missed deadlines, and proves your f
 
 ## Links
 
-* Code: TODO GitHub URL
+* Code: https://github.com/shambhvi2006/kevin-qnx
 * Demo video: TODO YouTube URL
-* Codelab (bonus prize field): TODO URL of `docs/codelab.md` on GitHub
+* Codelab (bonus prize field): https://github.com/shambhvi2006/kevin-qnx/blob/main/docs/codelab.md
 * Category: Developer Tooling & Host Tools (also: Best use of QNX-specific Technologies, Best Codelab)
 
 ---
