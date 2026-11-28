@@ -235,8 +235,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--config", "-c", help="kevin.yaml with thresholds and budgets")
         sp.add_argument("--json", help="also write a JSON report here")
         sp.add_argument("--offline", action="store_true",
-                        help="template explanations only; without it, Claude explains findings "
-                             "when ANTHROPIC_API_KEY is set (cached in .kevin-cache/)")
+                        help="template explanations only; without it, Claude or Gemini explains findings "
+                             "when ANTHROPIC_API_KEY or GEMINI_API_KEY is set (cached in .kevin-cache/)")
         sp.add_argument("--no-color", action="store_true")
 
     a = sub.add_parser("analyze", help="find bugs in one trace")

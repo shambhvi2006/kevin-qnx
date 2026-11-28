@@ -58,3 +58,22 @@ def test_cached_answer_is_reused_offline(tmp_path, monkeypatch):
         "bugs": [], "usage": {"input_tokens": 1000}}
     assert lb.get_answer("s", "other prompt", refresh=False, online=False) is None
     assert lb.cost_usd({"input_tokens": 1_000_000, "output_tokens": 0}) == lb.PRICE_IN
+
+
+def test_gemini_answers_are_parsed_and_cached_separately(tmp_path, monkeypatch):
+    monkeypatch.setattr(lb, "CACHE", tmp_path)
+    monkeypatch.setattr(lb, "GEMINI_PACE_S", 0.0)
+    lb.use_provider("gemini")
+    try:
+        import kevin.explain.llm as llm_mod
+        reply = {"text": '{"bugs": [{"kind": "deadlock", "threads": ["a/x"], "evidence": [3], '
+                         '"explanation": "cycle"}]}',
+                 "finish": "STOP", "usage": {"input_tokens": 5, "output_tokens": 7}, "model": "g"}
+        monkeypatch.setattr(llm_mod, "gemini_generate", lambda *a, **k: reply)
+        ans = lb.get_answer("scn", "prompt", refresh=False, online=True)
+        assert ans["bugs"][0]["kind"] == "deadlock" and lb.cost_usd(ans["usage"]) == 0.0
+        assert (tmp_path / "gemini" / "scn.json").exists()
+        monkeypatch.setattr(llm_mod, "gemini_generate", lambda *a, **k: {**reply, "finish": "MAX_TOKENS"})
+        assert lb.get_answer("scn2", "prompt", refresh=False, online=True)["bugs"] == []
+    finally:
+        lb.use_provider("anthropic")

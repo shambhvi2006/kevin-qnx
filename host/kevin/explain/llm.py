@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -193,8 +196,110 @@ class AnthropicProvider:
         return text
 
 
+# ---- Gemini provider (REST, no extra dependency) ------------------------------------------------
+
+GEMINI_MODEL = "gemini-3.8-flash"   # what gemini-flash-latest pointed to in Nov 2026; KEVIN_GEMINI_MODEL overrides
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_MAX_TOKENS = 8192            # Gemini's thinking counts against maxOutputTokens
+
+
+def gemini_key() -> str | None:
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+
+
+def gemini_model() -> str:
+    return os.environ.get("KEVIN_GEMINI_MODEL", GEMINI_MODEL)
+
+
+def gemini_generate(system: str, user: str, *, model: str | None = None,
+                    max_tokens: int = GEMINI_MAX_TOKENS, json_schema: dict[str, Any] | None = None,
+                    timeout_s: float = 120.0, retries: int = 4) -> dict[str, Any]:
+    """One generateContent call. Returns {text, finish, usage, model}; raises LLMError.
+
+    The key goes in the x-goog-api-key header (never the URL). 429/5xx are retried with backoff,
+    which keeps the free tier's per-minute limits from failing a whole run.
+    """
+    key = gemini_key()
+    if not key:
+        raise LLMError("no GEMINI_API_KEY set")
+    model = model or gemini_model()
+    cfg: dict[str, Any] = {"maxOutputTokens": max_tokens}
+    if json_schema is not None:
+        cfg.update(responseMimeType="application/json", responseJsonSchema=json_schema)
+    body = json.dumps({"systemInstruction": {"parts": [{"text": system}]},
+                       "contents": [{"role": "user", "parts": [{"text": user}]}],
+                       "generationConfig": cfg}).encode()
+    req = urllib.request.Request(GEMINI_URL.format(model=model), data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                data = json.load(resp)
+            break
+        except urllib.error.HTTPError as exc:
+            detail = exc.read()[:300].decode("utf-8", "replace")
+            if exc.code in (429, 500, 502, 503, 504) and attempt < retries:
+                time.sleep(min(60, 8 * 2 ** attempt))
+                continue
+            raise LLMError(f"Gemini API error {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt < retries:
+                time.sleep(5)
+                continue
+            raise LLMError(f"cannot reach the Gemini API: {exc}") from exc
+    cands = data.get("candidates") or []
+    if not cands:
+        raise LLMError(f"Gemini returned no answer: {data.get('promptFeedback', {})}")
+    c = cands[0]
+    parts = (c.get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+    u = data.get("usageMetadata", {})
+    usage = {"input_tokens": u.get("promptTokenCount", 0),
+             "output_tokens": u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)}
+    return {"text": text, "finish": c.get("finishReason", ""), "usage": usage,
+            "model": data.get("modelVersion", model)}
+
+
+class GeminiProvider:
+    """Gemini via its REST API (stdlib only). Needs GEMINI_API_KEY (the free tier works)."""
+
+    def __init__(self, model: str | None = None, max_tokens: int = GEMINI_MAX_TOKENS):
+        if not gemini_key():
+            raise LLMError("no GEMINI_API_KEY set")
+        self.model = model or gemini_model()
+        self.max_tokens = max_tokens
+
+    def complete(self, system: str, user: str) -> str:
+        r = gemini_generate(system, user, model=self.model, max_tokens=self.max_tokens)
+        if r["finish"] == "MAX_TOKENS":
+            raise LLMError("explanation hit the token cap")
+        if r["finish"] not in ("STOP", ""):
+            raise LLMError(f"Gemini stopped: {r['finish']}")
+        if not r["text"]:
+            raise LLMError("empty response")
+        return r["text"]
+
+
+def provider_name() -> str | None:
+    """Which LLM to use: KEVIN_LLM=anthropic|gemini forces one; otherwise whichever key is set
+    (Anthropic first). None -> offline templates."""
+    forced = os.environ.get("KEVIN_LLM", "").strip().lower()
+    if forced in ("anthropic", "claude"):
+        return "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else None
+    if forced == "gemini":
+        return "gemini" if gemini_key() else None
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    if gemini_key():
+        return "gemini"
+    return None
+
+
 def default_provider() -> Provider | None:
     """The real provider, or None when no key is configured (offline templates then)."""
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        return None
-    return AnthropicProvider()
+    name = provider_name()
+    if name == "anthropic":
+        return AnthropicProvider()
+    if name == "gemini":
+        return GeminiProvider()
+    return None

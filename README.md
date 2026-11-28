@@ -58,7 +58,7 @@ KEVIN learns which thread serves which IRQ and flags the one a CPU-heavy worker 
 | Multicore: N-CPU simulator, SMP-aware inversion detector, per-CPU view, what-if with recorded CPU affinity | ✅ synthetic + 2 real unpinned 4-CPU captures |
 | `kevin demo`: every report from one command, with an index page | ✅ |
 | Offline template explanations + evidence validator, C fix snippets | ✅ |
-| LLM explanations (Claude, validator-gated, cached, template fallback) | ✅ tested offline with a fake provider; not yet run against the live API |
+| LLM explanations (Claude or Gemini, validator-gated, cached, template fallback) | ✅ run live with Gemini (`gemini-3.8-flash`, free tier) on the real captures: every explanation passed the validator; Claude path tested offline |
 | LLM-alone vs KEVIN benchmark (`eval/llm_baseline.py`) | ✅ harness; LLM column needs one run with `ANTHROPIC_API_KEY` |
 | `kevin live` (ssh / stdin / replay, rolling detectors, live page), `kevin ask`, IRQ latency, per-CPU view | ✅ live run against QNX 8.0 on QEMU (`target/vm/qnx.sh live`): reports the inversion as it happens; IRQ latency found on a real capture |
 | `kevin whatif` priority simulator (Tier 3, approximate, terminal + HTML) | ✅ unchanged replay reproduces all 17 sample traces |
@@ -74,7 +74,8 @@ everywhere (trace header, `labels.yaml`, reports); `kevin demo` and the robustne
 
 ```bash
 cd host && python3.12 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]" && cd ..
-# optional, for Claude explanations / kevin ask / the LLM baseline:  pip install -e "host[llm]"
+# optional LLM explanations: export GEMINI_API_KEY=... (free tier, no extra package) or
+# ANTHROPIC_API_KEY=... with pip install -e "host[llm]" (Claude; also needed for kevin ask)
 kevin demo --open                                    # the whole story: every report + an index page
 kevin synth --all --out traces                       # regenerate the synthetic traces
 kevin analyze traces/armctl-inversion -c kevin.example.yaml --html out/inversion.html
@@ -87,7 +88,7 @@ kevin ask traces/armctl-inversion "why was control_loop late at 350 ms?" -c kevi
 kevin live --replay traces/armctl-inversion/trace.jsonl --speed 0.25 --web -c kevin.example.yaml
 python eval/run_eval.py --config kevin.example.yaml
 python eval/robustness.py --config kevin.example.yaml    # events dropped at random
-python eval/llm_baseline.py --config kevin.example.yaml   # LLM column needs ANTHROPIC_API_KEY
+python eval/llm_baseline.py traces/real --config kevin.example.yaml   # LLM column: ANTHROPIC_API_KEY or GEMINI_API_KEY
 (cd host && pytest -q) && ruff check host tests eval
 ```
 
