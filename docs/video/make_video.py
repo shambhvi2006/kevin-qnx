@@ -9,6 +9,8 @@ Narration: Kokoro-82M (Apache-2.0) when docs/video/setup.sh has installed it, el
     docs/video/setup.sh                                   # once: venv + Kokoro model (about 350 MB)
     out/tts/venv/bin/python docs/video/make_video.py      # -> out/video/kevin-demo.mp4
     KEVIN_VOICE=am_michael ... make_video.py              # another Kokoro voice
+    make_video.py --script                                # print what to record, one file per scene
+    KEVIN_RECORDINGS=~/kevin-voice ... make_video.py      # use your own takes (01-hook.m4a ...)
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ FPS = 30
 SR = 24000
 VOICE = os.environ.get("KEVIN_VOICE", "af_heart")
 SPEED = float(os.environ.get("KEVIN_SPEED", "1.18"))
+RECORDINGS = os.environ.get("KEVIN_RECORDINGS")  # a folder of your own takes: 01-hook.m4a ... 11-outro.m4a
+TEMPO = float(os.environ.get("KEVIN_TEMPO", "1.0"))  # speed up recorded takes slightly, e.g. 1.05
 REPO = "github.com/shambhvi2006/kevin-qnx"
 CFG = ["-c", "kevin.example.yaml"]
 CHAPTERS = ["Problem", "Pipeline", "Find", "Explain", "Microkernel", "What-if", "Proof", "Results", "More"]
@@ -40,44 +44,45 @@ LEAD = 0.35   # silence before the first sentence of a scene
 
 # scene, chapter index, narration (one caption per sentence group), extra seconds after the last cue
 SCRIPT: list[tuple[str, int, list[str], float]] = [
-    ("hook", 0, ["This robot arm controller runs on QNX 8, with a one millisecond deadline.",
-                 "But every few seconds, it's late.",
-                 "The kernel trace has the answer, buried in a hundred and eight thousand events.",
-                 "Where do you even start?"], 0.6),
+    ("hook", 0, ["This robot arm runs on QNX 8, with a one millisecond deadline.",
+                 "Every few seconds, it's late.",
+                 "The root cause is somewhere in a hundred and eight thousand kernel events.",
+                 "Where do you start?"], 0.6),
     ("logo", 0, ["Meet KEVIN, the Kernel Event Interpreter.", "System Profiler shows you everything.",
-                 "KEVIN tells you what's wrong."], 0.5),
+                 "KEVIN tells you what's wrong, and why."], 0.5),
     ("pipeline", 1, ["On the target, tracelogger records every kernel event.",
                      "Our exporter, built on QNX's trace parser library, turns it into JSON.",
                      "On your laptop, KEVIN rebuilds every thread's state.",
                      "Detectors find the bugs. An LLM only explains them, and a validator checks every claim."], 0.6),
-    ("find", 2, ["One command.", "KEVIN finds a high-severity priority inversion.",
-                 "Here's what happened. The logger, at priority ten, takes a semaphore.",
+    ("find", 2, ["One command.", "KEVIN finds the root cause: a priority inversion.",
+                 "The logger, at priority ten, takes a semaphore.",
                  "Telemetry, at priority twenty, preempts it.",
-                 "Then the control loop, at priority forty, needs the same semaphore, and blocks.",
-                 "The logger never gets the CPU back, so the control loop waits six milliseconds.",
+                 "The control loop, at forty, needs that semaphore, and blocks.",
+                 "The logger never runs again, so the control loop waits six milliseconds.",
                  "Semaphores have no owner, so QNX can't apply priority inheritance."], 0.8),
     ("explain", 3, ["The report shows it on a timeline: blocked in red, running in green.",
-                    "Every sentence of the explanation cites real trace events.",
+                    "Every sentence cites real trace events.",
                     "An LLM may reword it, but a validator rejects anything not in the evidence.",
                     "And the fix comes as C code: a priority inheritance mutex."], 0.8),
     ("msg", 4, ["This next bug only exists on a microkernel.",
-                "In QNX, message send is synchronous: the client blocks until the server replies.",
+                "In QNX, a message send blocks until the server replies.",
                 "The motor server sends to the safety monitor, which sends back to the motor server.",
                 "Each waits for the other, forever.",
                 "KEVIN understands QNX messaging, and draws the cycle in red."], 0.8),
     ("whatif", 5, ["Before you rebuild, try a fix in simulation.",
-                   "What if telemetry ran at priority eight? KEVIN replays the recorded CPU demand.",
-                   "The inversion drops from eight times to two, but the sensor reader still preempts the logger.",
-                   "Priority tweaks move the problem around. Inheritance fixes it."], 0.8),
-    ("proof", 6, ["So apply the real fix, capture a new trace, and diff the two.",
-                  "Worst response time falls from eight point one milliseconds to half a millisecond.",
+                   "What if telemetry ran at priority eight?",
+                   "The inversion drops from eight times to two, because the sensor reader still preempts the logger.",
+                   "Priority tweaks move the problem. Inheritance fixes it."], 0.8),
+    ("proof", 6, ["So apply the real fix, capture again, and diff the traces.",
+                  "Worst response time: eight point one milliseconds, down to half a millisecond.",
                   "Deadline misses: twenty-three, down to zero.",
-                  "Fix verified. And kevin check fails your CI build if the bug ever comes back."], 2.6),
+                  "Fix verified. And kevin check fails your CI build if the bug comes back."], 2.6),
     ("results", 7, [], 0.8),   # filled in main(): depends on whether the LLM benchmark has run
     ("more", 8, ["It also measures interrupt latency.",
-                 "It watches a live target, and reports the bug as it happens.",
-                 "And you can ask it questions. Every answer cites its events."], 1.2),
-    ("outro", 8, ["KEVIN is open source, with a fifteen-minute codelab.", "Find the bug. Prove the fix."], 1.6),
+                 "It watches a live target, and reports bugs as they happen.",
+                 "And you can ask it questions, with cited answers."], 1.2),
+    ("outro", 8, ["KEVIN is open source, new for this hackathon, with a fifteen-minute codelab.",
+                  "Find the root cause. Prove the fix."], 1.6),
 ]
 
 SAY = [(r"\bQNX 8\b", "Q N X eight"), (r"\bQNX\b", "Q N X"), (r"\bLLM\b", "L L M"), (r"\bCI\b", "C I"),
@@ -176,7 +181,7 @@ def llm_results() -> dict | None:
         model = head.group(1)
         short = "Gemini" if "gemini" in model else "Claude" if "claude" in model else model
         return {"model": model, "short": short, "tp": tp, "fp": fp, "expected": tp + fn, "kevin_tp": ktp,
-                "halluc": int(llm.group(5))}
+                "spoken": f"a general LLM, {short},", "halluc": int(llm.group(5))}
     return None
 
 
@@ -231,6 +236,38 @@ class Voice:
         return list(np.frombuffer(wav.read_bytes(), dtype=np.float32))
 
 
+def load_recording(path: Path, n: int) -> list[list[float]]:
+    """A narrator's own take of one scene, split into its n sentences at the n-1 longest pauses."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-af",
+                          f"highpass=f=70,loudnorm=I=-16:TP=-1.5,atempo={TEMPO}",
+                          "-ar", str(SR), "-ac", "1", "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, dtype=np.float32)
+    win = int(0.02 * SR)
+    rms = np.sqrt(np.mean(x[: len(x) // win * win].reshape(-1, win) ** 2, axis=1))
+    loud = rms > max(np.percentile(rms, 15) * 3, rms.max() * 0.04)
+    idx = np.flatnonzero(loud)
+    if not len(idx):
+        raise RuntimeError(f"{path.name}: no speech found")
+    first, last = idx[0], idx[-1] + 1
+    runs, start = [], None  # quiet stretches inside the speech: (length, start, end) in windows
+    for i in range(first, last):
+        if not loud[i] and start is None:
+            start = i
+        elif loud[i] and start is not None:
+            runs.append((i - start, start, i))
+            start = None
+    cuts = sorted(sorted(runs, reverse=True)[: n - 1], key=lambda r: r[1])
+    if len(cuts) < n - 1:
+        raise RuntimeError(f"{path.name}: found {len(cuts) + 1} sentences, expected {n}: pause between them")
+    pad = int(0.06 * SR)
+    bounds = [first] + [c for r in cuts for c in (r[1], r[2])] + [last]
+    out = []
+    for a, b in zip(bounds[0::2], bounds[1::2], strict=True):
+        out.append(list(x[max(0, a * win - pad): min(len(x), b * win + pad)]))
+    return out
+
+
 def write_wav(path: Path, samples) -> None:
     import numpy as np
     pcm = (np.clip(np.asarray(samples, dtype=np.float32), -1, 1) * 32767).astype("<i2")
@@ -252,19 +289,35 @@ def main() -> int:
     cues = ["We captured seventeen real traces on QNX 8.",
             "KEVIN found all fourteen bugs, with zero false positives."]
     if L:
-        cues += [f"We also gave {L['short']} the raw trace around each bug.",
-                 f"It found {L['tp']} of the {L['expected']} bugs, and raised {L['fp']} false alarms. "
-                 f"KEVIN found all {L['kevin_tp']}, with none.",
-                 "LLMs are great at explaining. KEVIN does the proving."]
+        cues += [f"We gave {L['spoken']} the raw trace around each bug.",
+                 f"It found {L['tp']} of {L['expected']}, with {L['fp']} false alarms. KEVIN found all {L['kevin_tp']}.",
+                 "LLMs explain. KEVIN proves."]
     SCRIPT[res] = ("results", 7, cues, 1.0)
 
-    voice = Voice()
+    if "--script" in sys.argv:  # what to record, one file per scene
+        for si, (name, _, lines, _) in enumerate(SCRIPT):
+            print(f"\n{si + 1:02d}-{name}")
+            for text in lines:
+                print(f"  {text}")
+        return 0
+    takes = {}
+    if RECORDINGS:
+        for f in Path(RECORDINGS).expanduser().iterdir():
+            m = re.match(r"(\d+)-([a-z]+)\.", f.name)
+            if m:
+                takes[m.group(2)] = f
+        missing = [n for n, *_ in SCRIPT if n not in takes]
+        if missing:
+            sys.exit(f"recordings missing for: {', '.join(missing)}")
+        print(f"narration: your recordings in {RECORDINGS}")
+    voice = None if RECORDINGS else Voice()
     print("narrating...")
     audio, plan, total = [], [], 0.0
     for si, (name, chap, lines, tail) in enumerate(SCRIPT):
         buf, t, cs = [0.0] * int(LEAD * SR), LEAD, []
+        parts = load_recording(takes[name], len(lines)) if RECORDINGS else None
         for ci, text in enumerate(lines):
-            s = voice(text, WORK / f"v{si:02d}_{ci}")
+            s = parts[ci] if parts else voice(text, WORK / f"v{si:02d}_{ci}")
             cs.append({"t": round(t, 3), "text": text})
             buf += s + [0.0] * int(GAP * SR)
             t += len(s) / SR + GAP
