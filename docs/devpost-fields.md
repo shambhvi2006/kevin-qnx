@@ -77,6 +77,6 @@ https://github.com/shambhvi2006/kevin-qnx/blob/main/docs/codelab.md
 - **Gemini (gemini-3.8-flash)**:
   - Inside the product, it rewrites finding explanations as an optional feature. A validator rejects any text that cites events or threads not in the evidence.
   - As the baseline in our "LLM alone vs KEVIN" benchmark (`eval/results/llm_baseline.md`).
-- **Kokoro-82M** (open-source text-to-speech): narration for the demo video.
+- **faster-whisper** (open-source speech-to-text): lines up my recorded narration with the video script.
 
 KEVIN's bug findings come from deterministic detectors, not from AI. Everything works offline without an API key.

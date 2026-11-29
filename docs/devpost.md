@@ -16,7 +16,7 @@ finds priority inversions, IPC deadlocks and missed deadlines, and proves your f
 ## Links
 
 * Code: https://github.com/shambhvi2006/kevin-qnx
-* Demo video: https://youtu.be/nnwuFfyfNLc
+* Demo video: https://youtu.be/h7tNoIYo_BQ
 * Codelab (bonus prize field): https://github.com/shambhvi2006/kevin-qnx/blob/main/docs/codelab.md
 * Category: Developer Tooling & Host Tools (also: Best use of QNX-specific Technologies, Best Codelab)
 
@@ -170,7 +170,7 @@ The first real trace corrected KEVIN in more than a dozen places. A few:
 ## Built with
 
 `qnx-8.0`, `c`, `libtraceparser`, `tracelogger`, `qnx-software-center`, `mkqnximage`, `qemu`,
-`python`, `gemini` / `claude` (optional explanations: Gemini 3.8 Flash or Claude Opus 5.5), `kokoro` (video narration), `docker` (colima), `github-actions`
+`python`, `gemini` / `claude` (optional explanations: Gemini 3.8 Flash or Claude Opus 5.5), `faster-whisper` (aligning the recorded narration), `docker` (colima), `github-actions`
 
 ## AI assistance (if the rules ask)
 
